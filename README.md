@@ -1,0 +1,1 @@
+# mrcritic.nvim
