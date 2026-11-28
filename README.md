@@ -1,275 +1,172 @@
 # mrcritic.nvim
 
-Ревью pull/merge request'ов в Neovim + локальный AI-агент (Claude Code, Codex, любой CLI), который
-**учится на ваших ревью** и заранее проверяет новые MR на то, что вы обычно исправляете.
+Review GitHub pull requests in Neovim: merge-base ↔ head diffs over full files, comments and
+suggestions submitted as one atomic review, per-file progress tracking — plus a local AI agent
+(Claude Code, Codex, pi, any CLI) that learns from your past reviews and pre-checks new PRs
+for the things you usually flag.
 
-Основа — идеи [pr.nvim](https://github.com/0xKitsune/pr.nvim), переписанные:
+Rewritten ideas of [pr.nvim](https://github.com/0xKitsune/pr.nvim).
 
-- diff по полным файлам (merge-base ↔ head) в двух режимах на выбор: **split** — нативный `:diffthis`
-  в двух панелях (BASE слева, HEAD справа; номер строки в буфере = номер строки в файле) и **unified** —
-  одна панель: HEAD-файл со вшитыми на свои места удалёнными строками. В обоих работают `]c`/`[c`,
-  фолды неизменённых участков, treesitter-подсветка и комментирование любых строк, включая удалённые;
-- ревью отправляется **одним атомарным запросом** (`POST /pulls/:n/reviews`), а не пачкой отдельных комментариев;
-- все внешние вызовы — `vim.system` со списком аргументов (без shell-экранирования);
-- провайдеры за общим интерфейсом (`providers/`): GitHub через `gh`, GitLab — следующий шаг;
-- убрано: headless/RPC API, фильтр `@user`, синхронные фолбэки, curl с токеном в командной строке.
-
-## Требования
+## Requirements
 
 - Neovim ≥ 0.10, `git`, [`gh`](https://cli.github.com/) (`gh auth login`)
-- [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim) (опционально, иначе `vim.ui.select`)
-- для AI: `claude` (Claude Code), `codex` или `pi` (для swe-2.1 и др.), либо свой CLI
+- optional [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim) (falls back to `vim.ui.select`)
+- for AI: `claude`, `codex` or `pi` — or your own CLI
 
-## Установка (lazy.nvim)
+## Installation (lazy.nvim)
 
 ```lua
 {
-  dir = "~/self/mrcritic.nvim", -- или "<user>/mrcritic.nvim"
+  "<user>/mrcritic.nvim", -- or dir = "~/self/mrcritic.nvim"
   dependencies = { "nvim-telescope/telescope.nvim" },
-  cmd = "MRCritic",
-  keys = {
-    { "<leader>mr", "<cmd>MRCritic<cr>", desc = "MR list" },
-    { "<leader>mf", "<cmd>MRCritic files<cr>", desc = "MR files" },
-    { "<leader>ma", "<cmd>MRCritic findings<cr>", desc = "MR AI recommendations" },
-  },
   opts = {
     ai = {
       enabled = true,
-      agent = "claude", -- "claude" | "codex" | "pi" | ключ своего агента
-      summary_language = "Russian",
-      comment_language = "auto", -- = summary_language; стиль берётся из ваших прошлых комментариев
+      agent = "claude", -- "claude" | "codex" | "pi" | key of your own agent
+      summary_language = "English",
     },
   },
 }
 ```
 
-Проверка окружения: `:checkhealth mrcritic`.
+Environment check: `:checkhealth mrcritic`.
 
-## Как пользоваться
+## Usage
 
-`<leader>mr` работает сразу после установки (глобальный маппинг плагина, `global_keymaps.open`; если у вас этот
-`lhs` уже занят чем-то другим — плагин его не трогает). Если ревью уже открыто, а вы в другой вкладке,
-`<leader>mr` / `:MRCritic` возвращают во вкладку ревью; из самой вкладки ревью — открывают список MR.
+`<leader>mr` works out of the box (`global_keymaps.open`): with no review — the PR list; from another
+tab — jump back to the review tab; it also checks for new upstream commits along the way.
 
-1. `:MRCritic` — список открытых MR (★ — ждут вашего ревью), превью описания.
-2. Выбор MR → пикер файлов (`●` просмотрен, `💬` треды, `✎` черновики, `⚑` рекомендации AI) с превью патча.
-3. Файл открывается в отдельной вкладке: слева BASE, справа HEAD.
-4. Пишете комментарии (`c`, `s` — suggestion, в visual — на диапазон). Они копятся локально и переживают перезапуск.
-5. `S` — отправить ревью (Comment / Approve / Request changes) с общим текстом.
+1. `:MRCritic` — open PR list (★ — your review is requested), description preview.
+2. Selecting one → file picker (`●` reviewed, `💬` threads, `✎` drafts, `⚑` AI) with patch preview.
+3. A file opens in a tab: BASE on the left, HEAD on the right (or unified — see `diff_mode`).
+4. Comments accumulate locally (`✎`) and survive restarts.
+5. `S` — submit everything as one review (Comment / Approve / Request changes) with a summary.
 
-### Кеймапы в diff-буферах
+Comments are only accepted on lines inside diff hunks — the plugin warns you elsewhere.
 
-| Клавиша | Действие |
+### Keymaps in diff buffers
+
+| Key | Action |
 |---|---|
-| `c` / `s` | комментарий / suggestion (normal или visual для диапазона) |
-| `r` | ответить в тред на строке (публикуется сразу) |
-| `e` | редактировать черновик или AI-рекомендацию на строке (AI → ваш черновик) |
-| `x` | удалить черновик или AI-рекомендацию на строке |
-| `<CR>` | показать всё на строке: треды, черновики, AI |
-| `a` / `X` | то же, что `e` / `x`, но только для AI-рекомендаций |
-| `gA` | показать / свернуть полный текст комментариев под строками |
-| `]a` / `[a` | следующая / предыдущая рекомендация AI |
-| `]t` / `[t` | следующий / предыдущий комментарий |
-| `]c` / `[c` | следующее / предыдущее изменение (нативный diff) |
-| `]f` / `[f` | следующий / предыдущий файл |
-| `f` | пикер файлов |
-| `R` | отметить / снять отметку «просмотрен» |
-| `]u` / `[u` | следующий / предыдущий непросмотренный файл |
-| `gs` | AI-саммари MR |
-| `gF` | пикер рекомендаций AI (`<C-a>` принять, `<C-x>` отклонить) |
-| `p` | описание MR |
-| `gd` | открыть файл из рабочей копии в новой вкладке (LSP и т.д.) |
-| `S` | отправить ревью |
-| `Q` | закрыть ревью |
-| `g?` | справка |
+| `c` / `s` | comment / suggestion (visual — range) |
+| `r` | reply to the thread on the line (posted immediately) |
+| `e` / `x` | edit / delete a draft or AI recommendation on the line |
+| `<CR>` | everything on the line: threads, drafts, AI |
+| `a` / `X` | same, restricted to AI recommendations |
+| `gA` | show / collapse full comment text under the lines |
+| `]a` / `[a` | next / previous AI recommendation |
+| `]t` / `[t` | next / previous comment |
+| `]c` / `[c` | next / previous change |
+| `]f` / `[f` / `f` | next / previous file / file picker |
+| `R` / `]u` / `[u` | mark reviewed / next / previous unreviewed file |
+| `gs` / `gF` | AI summary / findings picker (`<C-a>` accept, `<C-x>` dismiss) |
+| `p` / `gd` | PR description / open working-tree file in a new tab |
+| `U` | reload the review at the upstream head (new commits) |
+| `S` / `Q` / `g?` | submit / close review / help |
 
-В редакторе комментария: `<C-s>` или `:w` — сохранить, `q` / `<C-c>` — отмена.
-Любой кеймап можно переназначить или отключить (`false`) в `keymaps`.
+In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
+Every keymap can be remapped or disabled (`false`) in `keymaps`.
 
-GitHub принимает комментарии только на строках внутри diff-ханков — на других строках плагин предупредит.
-
-### Команды
+### Commands
 
 ```
-:MRCritic                         список MR
-:MRCritic list <search>           список с поиском (синтаксис gh search)
+:MRCritic                         PR list
+:MRCritic list <search>           list with search (gh search syntax)
 :MRCritic 123 | owner/repo#123 | <url>
 :MRCritic files | threads | pending | findings | summary | info | progress | reviewed
 :MRCritic submit [comment|approve|request_changes]
 :MRCritic refresh | close | help
 :MRCritic ai summary | review | cancel | log | status | use <agent>
-:MRCritic settings                  панель настроек: агент, провайдер, модель, поведение
+:MRCritic settings                agent, provider, model, behavior (s — save as default)
 :MRCritic learn import [repo|all] [N] | distill | rules | stats
 ```
 
-Для statusline: `require("mrcritic").status()` → `PR #42 · 3/10 ✓ · 2 ✎ · 4 ⚑ · AI: review 12s`.
+For statuslines: `require("mrcritic").status()` → `PR #42 · ✓3/10 · 2 ✎ · 4 ⚑ · AI: review 12s`.
 
-## Прогресс ревью
+## Review progress
 
-- `R` в diff-буфере (или `<C-r>` в пикере файлов, или `:MRCritic reviewed`) — отметить файл просмотренным;
-  повторное нажатие снимает отметку. Пока файл не отмечен, в winbar справа висит подсказка `○ R — mark reviewed`.
-- Глобальный маппинг: `global_keymaps = { reviewed = "<leader>mv" }`.
-- Прогресс виден везде: в winbar (`✓3/10 · 7 left`), в заголовке пикера файлов, в statusline,
-  в уведомлении после каждой отметки. `:MRCritic progress` — список файлов по группам.
-- Иконки: `●` просмотрен, `○` не просмотрен, `◐` **изменён после просмотра** (в файл пришли новые коммиты —
-  отметка автоматически перестаёт считаться).
-- `<C-u>` в пикере файлов — показывать только непросмотренные; `]u` / `[u` — прыжок к следующему непросмотренному.
-- `advance_on_reviewed = true` — после `R` сразу открывать следующий непросмотренный файл.
-- Отметки хранятся локально (`reviews/`) и переживают перезапуск.
+`R` marks a file as reviewed (stored locally). Icons: `●` reviewed, `○` not,
+`◐` changed since review (new commits arrived — the mark no longer counts).
+Progress is shown in the winbar, the file picker (`<C-u>` — unreviewed only) and the statusline.
+`advance_on_reviewed = true` — open the next unreviewed file right after `R`.
 
-## AI: саммари и предревью
+## New commits in an open PR
 
-При `ai.enabled = true` и открытии MR, в фоне:
+A background check runs every `update_check_interval` seconds (60 by default, `0` — off) plus on every
+`<leader>mr`. New commits, a merge or a close — a one-time warning and a sticky note
+`↑ new commits upstream` / `✔ merged` in the winbar, statusline and picker title.
 
-- **саммари** (`ai.auto_summary`): первая строка — оценка рисковости изменения с эмодзи
-  (🟢 low · 🟡 medium · 🟠 high — нужен внимательный разбор · 🔴 critical — человек должен смотреть
-  максимально пристально), затем TL;DR, изменения по областям, риски, порядок чтения файлов — `gs`;
-- **предревью** (`ai.auto_review`): агент получает diff с явными номерами строк + ваш чеклист и возвращает
-  рекомендации. Они проверяются по реальному diff (неизвестные файлы отбрасываются, строки прижимаются к
-  ближайшей комментируемой) и показываются как диагностики `⚑` прямо в коде.
+`U` / `:MRCritic refresh` — reload **in place**: the file is re-rendered at the new head keeping the
+cursor position, drafts and reviewed marks survive, AI is recomputed for the new head.
+`auto_refresh = true` — reload automatically when new commits arrive, without distracting you
+(but note: every reload is a new AI agent run).
 
-Рекомендации пишутся **как ваши комментарии**: текст `body` — это ровно то, что уйдёт в MR. Язык —
-`ai.comment_language` (по умолчанию `"auto"` = `summary_language`), тон и формулировки агент копирует с
-ваших реальных комментариев из журнала памяти (`ai.style_examples` штук, сначала из этого же репозитория).
-Чем больше вы отправили/импортировали комментариев (`:MRCritic learn import`), тем точнее стиль.
-В коде, пикере и попапе показывается сам текст комментария, а не «заголовок правила».
+## AI: summary and pre-review
 
-Рекомендации видны прямо в diff — полным текстом под строкой, как будто комментарий уже стоит
-(`⚑ AI suggests (not sent)`). Ваши черновики выглядят так же (`✎ draft`). На противоположной стороне
-добавляется пустой отступ той же высоты, чтобы BASE и HEAD не разъезжались.
+With `ai.enabled = true`, opening a PR starts in the background:
 
-- `e` — открыть в редакторе; сохранили (`:w` / `<C-s>`) → это ваш черновик и он уйдёт с ревью;
-  отменили (`q`) → остаётся AI-рекомендацией.
-- `x` — удалить (запоминается как негативный сигнал для обучения).
-- **AI-рекомендации никогда не отправляются сами**: `S` отправляет только черновики. Окно отправки
-  показывает, сколько рекомендаций остались неотправленными.
-- `inline_comments = false` — компактный режим (одна строка в конце строки кода), `gA` переключает на лету.
+- **summary** (`gs`) — risk assessment (🟢🟡🟠🔴), TL;DR, risks, suggested file reading order;
+- **pre-review** — recommendations `⚑` right in the code, validated against the real diff (lines snap
+  to the nearest commentable one). Written in your language (`ai.comment_language`) and style — the style
+  is copied from your past comments, so the more you import (`:MRCritic learn import`), the closer it gets.
 
-`a` открывает рекомендацию в редакторе (можно поправить) и превращает её в черновик комментария.
-Рекомендации вне ханков уходят в общий текст ревью.
-**Кэш:** саммари и рекомендации сохраняются на диск (`ai/`) и привязаны к `head sha` MR. Повторное открытие
-того же MR без новых коммитов агента не запускает. Саммари генерируется заново только при новых коммитах
-или вручную (`r` в окне саммари, `:MRCritic ai summary`); рекомендации — ещё и при изменении ваших правил.
+Ground rules:
 
-Агент запускается неинтерактивно в корне репозитория: Claude — `claude -p` только с инструментами
-`Read,Grep,Glob`; Codex — `codex exec --sandbox read-only`; pi — `pi -p --no-session -na` с read-only
-инструментами `read,grep,find,ls` (`-na` игнорирует repo-local конфиги pi — поведение одинаковое в любом
-репозитории), промпт уходит в stdin, финальный ответ читается из stdout.
+- `e`/`a` — turn a recommendation into your draft (editable); `x`/`X` — delete (remembered as negative feedback);
+- **AI never sends anything by itself** — `S` submits only your drafts;
+- summaries and findings are cached per head sha: reruns happen on new commits, rule changes or manually;
+- `inline_comments = false` — compact look, `gA` toggles it live.
 
-#### pi + swe-2.1
+The agent runs non-interactively in the repository root with read-only tools.
+Configuration — `:MRCritic settings`: agent, provider, model (for pi — a live list from `pi --list-models`),
+thinking level, languages; `s` snapshots as startup defaults, `r` reverts to your `setup()` config.
 
-[pi](https://pi.dev) — ещё один CLI-агент, через который доступны модели семейства swe (swe-2, swe-2.1,
-swe-2-flash…). Провайдер `devin` подключается пакетом [pi-devin-local](https://github.com/mizorewww/pi-devin),
-который берёт авторизацию и каталог моделей из локального Devin CLI:
-
-```sh
-pi install npm:pi-devin-local   # требуется залогиненный `devin` CLI
-pi --list-models swe            # проверить, что swe-2.1 виден
-```
-
-Встроенный агент `pi` уже настроен на `devin/swe-2.1` — достаточно выбрать его:
-
-```lua
-ai = { enabled = true, agent = "pi" }
-```
-
-или переключиться на лету: `:MRCritic ai use pi` (действует до перезапуска Neovim).
-
-#### Панель настроек
-
-`:MRCritic settings` открывает панель: активный агент, его провайдер/модель/уровень reasoning,
-режим diff'а (split/unified), переключатели auto-summary/pre-review, языки. `<CR>` на строке открывает
-меню значений —
-для pi список провайдеров и моделей подгружается живьём из `pi --list-models` (с fuzzy-поиском
-через telescope); выбор модели атомарно проставляет `--provider` и `--model` в cmd агента.
-
-Изменения действуют сразу, но только в текущей сессии. Клавиша `s` в панели сохраняет текущее
-состояние как дефолт (`stdpath("data")/mrcritic/settings.json` применяется поверх `setup()`
-при старте), `r` — удаляет сохранённое и возвращается к вашей конфигурации из `setup()`.
-Строка `cmd:` внизу панели показывает итоговую команду агента.
-При переключении режима diff'а открытый файл перерисовывается на лету с сохранением позиции курсора.
-
-#### Режимы diff'а
-
-- **split** (по умолчанию) — две панели: слева BASE, справа HEAD, нативный diff mode.
-- **unified** — одна панель: содержимое HEAD со вшитыми удалёнными строками (красные, с номером
-  строки старой версии в gutter в виде `−N`). Курсор встаёт на любую строку, комментарии и
-  рекомендации работают на обеих сторонах как в split; visual-диапазон для suggestion пропускает
-  удалённые строки. `]c`/`[c` прыгают по изменённым строкам, участки вдали от изменений свёрнуты.
-
-Режим задаётся и в конфиге: `diff_mode = "split"` или `"unified"`.
-
-Активный агент всегда виден при ревью: в заголовке списка MR и пикера файлов (`AI: pi · swe-2.1`),
-в winbar diff-вью справа, в нотификациях при старте AI-задач и в `:MRCritic ai status`.
-Модель подхватывается из флага `--model` в `cmd` автоматически; для своего агента можно задать
-произвольное отображаемое имя полем `label`:
-
-```lua
-agents = {
-  my = { cmd = { "my-llm", "--json" }, label = "my-llm · gpt-6.2" },
-}
-```
-Другая модель или уровень reasoning — копией спеки с правкой `--model`
-(`swe-2-flash` дешевле и быстрее, `swe-2.1:max` — максимальное качество):
-
-```lua
-ai = {
-  agent = "pi-flash",
-  agents = {
-    ["pi-flash"] = {
-      cmd = {
-        "pi", "-p", "--no-session", "-na",
-        "--provider", "devin", "--model", "swe-2-flash",
-        "--tools", "read,grep,find,ls", "--no-mcp", "-ns", "-np",
-      },
-    },
-  },
-}
-```
-
-Свой агент:
+Your own agent is just an argv:
 
 ```lua
 ai = {
   agent = "my",
   agents = {
-    my = { cmd = { "my-llm", "--json" } },          -- промпт уходит в stdin, ответ читается из stdout
-    -- { "tool", "--out", "{output_file}" }          -- ответ читается из файла
-    -- { "tool", "{prompt}" }                        -- промпт аргументом
+    my = { cmd = { "my-llm", "--json" }, label = "my-llm · v2" },
+    -- the prompt goes to stdin, the answer is read from stdout;
+    -- "{output_file}" — read the answer from a file, "{prompt}" — pass the prompt as an argument
   },
 }
 ```
 
-## Память: чему учится плагин
+### pi + swe-2.1
 
-1. **Журнал наблюдений** (`journal.jsonl`) пополняется автоматически:
-   - каждый ваш отправленный комментарий (код вокруг строки + текст) — `comment`;
-   - принятая рекомендация AI — `accepted` (усиливает правило);
-   - отклонённая (`X`) — `dismissed` (ослабляет/сужает правило).
-2. **Дистилляция**: когда накопится `memory.distill_every` новых наблюдений, агент переписывает
-   `rules.md` — ваш личный чеклист: обобщённые проверяемые правила с весом, областью, «почему» и типичной
-   формулировкой. Разовые реплики («спасибо», вопросы) отбрасываются. Предыдущая версия → `rules.md.bak`.
-3. **Применение**: чеклист подаётся в предревью каждого нового MR.
+[pi](https://pi.dev) gives access to the swe model family through the `devin` provider:
 
-Быстрый старт памяти — импорт ваших прошлых комментариев:
-
-```
-:MRCritic learn import          " последние 30 MR этого репозитория, где вы ревьюер
-:MRCritic learn import all 100  " по всем репозиториям
+```sh
+pi install npm:pi-devin-local   # requires a logged-in devin CLI
 ```
 
-`:MRCritic learn rules` — открыть чеклист (его можно править руками), `:MRCritic learn stats` — статистика.
-Командные правила можно положить в репозиторий: `.mrcritic.md` в корне (добавляется к промпту).
+then `ai = { agent = "pi" }` or switch live with `:MRCritic ai use pi`. Another model — copy the spec
+with a different `--model` (`swe-2-flash` is cheaper, `swe-2.1:max` is stronger).
 
-Данные лежат в `stdpath("data")/mrcritic/`: `memory/`, `reviews/` (черновики и прогресс), `ai/` (кэш).
+### Diff modes
 
-## Разработка
+`diff_mode = "split"` (default) — two panes BASE/HEAD, native diff; `"unified"` — one pane:
+the HEAD file with removed lines spliced in, regions far from changes folded. In both, buffer line
+numbers match the file, and comments work on any line, including removed ones.
+
+## Memory: what the plugin learns
+
+- Your submitted comments and accepted/dismissed AI recommendations go into a journal.
+- Every `memory.distill_every` observations the agent rewrites `rules.md` — your personal checklist,
+  fed into the pre-review of every new PR.
+- Bootstrap: `:MRCritic learn import` — import your past comments (`all 100` — across all repositories).
+- `:MRCritic learn rules` — open the checklist (hand-editable); team rules — `.mrcritic.md` in the repo root.
+
+Data lives in `stdpath("data")/mrcritic/` (`memory/`, `reviews/` — drafts and progress, `ai/` — cache).
+
+## Development
 
 ```sh
 nvim --headless -u NONE -l tests/run.lua
 ```
 
-## Планы
+## Plans
 
-- GitLab (`glab api`, интерфейс описан в `providers/gitlab.lua`)
-- правила на уровне репозитория/языка, ревью отдельных коммитов, «что изменилось с прошлого ревью»
+GitLab (`glab api`, interface stub in `providers/gitlab.lua`), "what changed since my last review".
