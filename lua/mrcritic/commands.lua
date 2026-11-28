@@ -128,10 +128,12 @@ local COMPLETIONS = {
 }
 
 -- `:MRCritic` / <leader>mr: with an open review outside its tab — go back to it (files picker if the tab
--- is gone); otherwise (no review, or already in the review tab) — the MR list.
+-- is gone); otherwise (no review, or already in the review tab) — the MR list. With an open review it also
+-- checks whether the MR moved upstream (new commits / merged / closed) and warns if it did.
 function M.home()
   local s = R().session
   if s then
+    R().check_updates()
     local in_tab = s.tab and vim.api.nvim_tabpage_is_valid(s.tab) and vim.api.nvim_get_current_tabpage() == s.tab
     if not in_tab then
       if s.tab and vim.api.nvim_tabpage_is_valid(s.tab) then

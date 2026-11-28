@@ -384,24 +384,7 @@ end
 
 -- Current cursor position of the open review file, in file-line space (for re-rendering after a mode switch).
 local function view_file_pos(s)
-  local v = s and s.view
-  if not v then
-    return nil
-  end
-  if v.unified then
-    if not vim.api.nvim_win_is_valid(v.win) then
-      return nil
-    end
-    local e = v.map[vim.api.nvim_win_get_cursor(v.win)[1]]
-    if e and e.kind == "removed" then
-      return { side = "LEFT", line = e.old }
-    elseif e then
-      return { side = "RIGHT", line = e.new }
-    end
-  elseif v.right and vim.api.nvim_win_is_valid(v.right.win) then
-    return { side = "RIGHT", line = vim.api.nvim_win_get_cursor(v.right.win)[1] }
-  end
-  return nil
+  return require("mrcritic.view").file_pos(s)
 end
 
 local DIFF_MODES = {

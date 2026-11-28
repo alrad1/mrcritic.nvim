@@ -178,7 +178,21 @@ local function fetch(s, sha, path, cb)
   end)
 end
 
----@param opts? { line?: integer, side?: "LEFT"|"RIGHT" }
+-- Run `fn` and then put the user back where they were (tab + window). The render path is fully
+-- synchronous once file content is available, so a background re-render can stay invisible.
+local function with_preserved_focus(fn)
+  local tab = vim.api.nvim_get_current_tabpage()
+  local win = vim.api.nvim_get_current_win()
+  fn()
+  if vim.api.nvim_tabpage_is_valid(tab) then
+    vim.api.nvim_set_current_tabpage(tab)
+    if vim.api.nvim_win_is_valid(win) then
+      vim.api.nvim_set_current_win(win)
+    end
+  end
+end
+
+---@param opts? { line?: integer, side?: "LEFT"|"RIGHT", preserve_focus?: boolean }
 function M.show(path, opts)
   local s = session()
   if not s then
@@ -220,7 +234,13 @@ function M.show(path, opts)
         head = res.head.value
       end
     end
-    M.render(s, f, base, head, opts or {})
+    if opts and opts.preserve_focus then
+      with_preserved_focus(function()
+        M.render(s, f, base, head, opts)
+      end)
+    else
+      M.render(s, f, base, head, opts or {})
+    end
   end)
 end
 
@@ -360,6 +380,45 @@ local function esc(s)
   return (s:gsub("%%", "%%%%"))
 end
 
+-- Cursor position of the open review file, in file-line space (for re-rendering keeping the position).
+---@return { side: "LEFT"|"RIGHT", line: integer }|nil
+function M.file_pos(s)
+  local v = s and s.view
+  if not v then
+    return nil
+  end
+  if v.unified then
+    if not vim.api.nvim_win_is_valid(v.win) then
+      return nil
+    end
+    local e = v.map[vim.api.nvim_win_get_cursor(v.win)[1]]
+    if e and e.kind == "removed" then
+      return { side = "LEFT", line = e.old }
+    elseif e then
+      return { side = "RIGHT", line = e.new }
+    end
+  elseif v.right and vim.api.nvim_win_is_valid(v.right.win) then
+    return { side = "RIGHT", line = vim.api.nvim_win_get_cursor(v.right.win)[1] }
+  end
+  return nil
+end
+
+-- The "↑ new commits upstream" winbar note plus the reload key hint (no hint for merged/closed).
+local function upstream_status()
+  local s = session()
+  local note = review().upstream_note()
+  if note == "" then
+    return nil
+  end
+  local key = require("mrcritic.config").get().keymaps.refresh
+  local up = s and s.upstream
+  local terminal = up and (up.state == "MERGED" or up.state == "CLOSED")
+  if key and not terminal then
+    note = note .. " — " .. key .. " reload"
+  end
+  return note
+end
+
 function M.update_winbar()
   local s = session()
   local v = s and s.view
@@ -367,6 +426,9 @@ function M.update_winbar()
     return
   end
   local f = s.by_path[v.path]
+  if not f then
+    return -- the viewed file left the diff after a reload
+  end
   local c = review().counts(v.path)
   if v.unified then
     if not vim.api.nvim_win_is_valid(v.win) then
@@ -377,6 +439,10 @@ function M.update_winbar()
       ai_note = "  %#Comment#AI: " .. esc(require("mrcritic.ai.agent").label()) .. "%*"
     end
     local status = {}
+    local upstream = upstream_status()
+    if upstream then
+      status[#status + 1] = "%#DiagnosticWarn#" .. esc(upstream) .. "%*"
+    end
     local st = review().review_state(v.path)
     if st == "reviewed" then
       status[#status + 1] = "%#DiagnosticOk#✓ reviewed%*"
@@ -411,6 +477,10 @@ function M.update_winbar()
   end
   if vim.api.nvim_win_is_valid(v.right.win) then
     local status = {}
+    local upstream = upstream_status()
+    if upstream then
+      status[#status + 1] = "%#DiagnosticWarn#" .. esc(upstream) .. "%*"
+    end
     local st = review().review_state(v.path)
     if st == "reviewed" then
       status[#status + 1] = "%#DiagnosticOk#✓ reviewed%*"

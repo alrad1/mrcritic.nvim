@@ -26,6 +26,8 @@ local M = {}
 ---@field content table<string, string>
 ---@field tab integer|nil
 ---@field view table|nil
+---@field upstream { head_sha: string|nil, state: string|nil }|nil  -- diverged upstream state, once detected
+---@field checking_updates boolean|nil
 
 ---@type mrcritic.Session|nil
 M.session = nil
@@ -46,6 +48,108 @@ local function label(s)
 end
 M.label = label
 
+---------------------------------------------------------------------------
+-- Upstream freshness: background + on-demand checks for new commits / state changes.
+-- The check is one lightweight API call; it stays silent while nothing changes and reports
+-- each new upstream state exactly once. The `s.upstream` marker feeds winbars, the statusline
+-- and picker titles until the review is reloaded with :MRCritic refresh.
+---------------------------------------------------------------------------
+
+local MIN_INTERVAL = 30 -- seconds; shorter configured intervals are clamped to this
+
+local update_timer = nil
+
+local function stop_update_timer()
+  if update_timer then
+    update_timer:stop()
+    update_timer:close()
+    update_timer = nil
+  end
+end
+
+local function start_update_timer()
+  stop_update_timer()
+  local interval = require("mrcritic.config").get().update_check_interval or 0
+  if interval <= 0 then
+    return
+  end
+  interval = math.max(interval, MIN_INTERVAL)
+  update_timer = vim.uv.new_timer()
+  if not update_timer then
+    return
+  end
+  update_timer:start(interval * 1000, interval * 1000, vim.schedule_wrap(function()
+    M.check_updates()
+  end))
+end
+
+-- Every call hits the API (overlap-guarded): the timer self-limits by its interval and manual
+-- triggers (`<leader>mr`, reopening the same MR) are deliberate user gestures.
+function M.check_updates()
+  local s = M.session
+  if not s or s.checking_updates then
+    return
+  end
+  s.checking_updates = true
+  s.provider:get(s.number, function(err, pr)
+    if M.session ~= s then
+      return
+    end
+    s.checking_updates = false
+    if err or type(pr) ~= "table" then
+      return -- a failed check is not worth noise (offline, rate limit, …)
+    end
+    local head_moved = pr.head_sha ~= nil and pr.head_sha ~= s.head_sha
+    local state_changed = pr.state ~= nil and s.pr.state ~= nil and pr.state ~= s.pr.state
+    if not head_moved and not state_changed then
+      return
+    end
+    if s.upstream and s.upstream.head_sha == pr.head_sha and s.upstream.state == pr.state then
+      return -- exactly this upstream state was already reported
+    end
+    s.upstream = { head_sha = pr.head_sha, state = pr.state }
+    if head_moved and pr.state == "OPEN" and require("mrcritic.config").get().auto_refresh then
+      util.notify(label(s) .. " has new commits upstream — reloading…")
+      M.refresh({ auto = true, pr = pr })
+      return
+    end
+    local how = "reload with :MRCritic refresh"
+    local key = require("mrcritic.config").get().keymaps.refresh
+    if key then
+      how = "press " .. key .. " in the review to reload"
+    end
+    local msg
+    if state_changed and pr.state ~= "OPEN" then
+      msg = string.format("%s was %s upstream", label(s), pr.state:lower())
+    elseif state_changed then
+      msg = string.format("%s was reopened upstream — %s", label(s), how)
+    else
+      msg = string.format("%s has new commits upstream — %s", label(s), how)
+    end
+    util.warn(msg)
+    pcall(function()
+      require("mrcritic.view").update_winbar()
+    end)
+  end)
+end
+
+-- Short persistent note about upstream divergence for winbars, picker titles and the statusline
+-- ("" while the review is up to date).
+function M.upstream_note()
+  local s = M.session
+  local up = s and s.upstream
+  if not up then
+    return ""
+  end
+  if up.state == "MERGED" or up.state == "CLOSED" then
+    return (up.state == "MERGED" and "✔" or "✗") .. " " .. up.state:lower() .. " upstream"
+  end
+  if up.head_sha ~= s.head_sha then
+    return "↑ new commits upstream"
+  end
+  return ""
+end
+
 function M.open(arg)
   local cwd = vim.fn.getcwd()
   local root = util.git_root(cwd) or cwd
@@ -57,6 +161,7 @@ function M.open(arg)
   end
   local cur = M.session
   if cur and cur.number == ref.number and (not ref.repo or ref.repo == cur.repo) then
+    M.check_updates()
     require("mrcritic.picker").files()
     return
   end
@@ -116,6 +221,7 @@ function M.open(arg)
           content = {},
         }
         M.session = s
+        start_update_timer()
 
         local stale = 0
         for _, p in ipairs(s.pending) do
@@ -156,6 +262,7 @@ function M.close(opts)
   if not s then
     return
   end
+  stop_update_timer()
   M.save()
   require("mrcritic.ai").cancel({ silent = true, tasks = { "summary", "review" } })
   M.session = nil
@@ -174,14 +281,119 @@ function M.close(opts)
   end
 end
 
-function M.refresh()
+-- In-place reload at the current upstream head: files/threads/merge-base are re-fetched and the
+-- session is updated without closing the tab. Drafts, reviewed marks and dismissed findings survive
+-- (reviewed files whose patch changed flip to "changed" via their stored hash, drafts written for
+-- older commits are reported as stale); the file being viewed is re-rendered at the new position.
+-- opts.auto: background mode — never opens pickers and never recreates a closed review tab.
+---@param opts? { auto?: boolean, pr?: table }  pr: a fresh provider:get result, skips the extra fetch
+function M.refresh(opts)
+  opts = opts or {}
   local s = M.session
   if not s then
+    util.warn("No active review")
     return
   end
-  local ref = { number = s.number, repo = s.repo, host = s.provider.host }
-  M.close({ silent = true })
-  M.open(ref)
+  if s.reloading then
+    return
+  end
+  s.reloading = true
+  if not opts.auto then
+    util.notify("Reloading " .. label(s) .. "…")
+  end
+  local path = s.view and s.view.path
+  local pos = path and require("mrcritic.view").file_pos(s) or nil
+
+  local function apply(pr)
+    job.parallel({
+      files = function(done)
+        s.provider:files(pr.number, done)
+      end,
+      threads = function(done)
+        s.provider:threads(pr.number, done)
+      end,
+      merge_base = function(done)
+        s.provider:merge_base(pr.base_sha, pr.head_sha, done)
+      end,
+    }, function(res)
+      if M.session ~= s then
+        return
+      end
+      s.reloading = false
+      if res.files.err then
+        util.error("Reload failed: " .. res.files.err)
+        return
+      end
+      if res.threads.err then
+        util.warn("Failed to reload threads: " .. res.threads.err)
+      end
+      s.pr = pr
+      s.head_sha = pr.head_sha
+      s.base_sha = res.merge_base.value or pr.base_sha
+      s.files = res.files.value or {}
+      s.by_path = prepare_files(s.files)
+      if not res.threads.err then
+        s.threads = res.threads.value or {}
+      end
+      s.content = {}
+      s.findings = {}
+      s.summary = nil
+      s.ai_rules_hash = nil
+      s.upstream = nil
+      M.save()
+
+      local stale = 0
+      for _, p in ipairs(s.pending) do
+        if p.head_sha and p.head_sha ~= s.head_sha then
+          stale = stale + 1
+        end
+      end
+
+      -- in-flight agent runs hold results for the old head; the new runs replace them
+      local ai = require("mrcritic.ai")
+      ai.cancel({ silent = true, tasks = { "summary", "review" } })
+      ai.on_open(s)
+
+      local tab_ok = s.tab and vim.api.nvim_tabpage_is_valid(s.tab)
+      local gone = path and not s.by_path[path]
+      if gone then
+        -- the viewed file left the diff: the stale buffers stay but lose their chrome
+        s.view = nil
+      end
+      if path and not gone and (tab_ok or not opts.auto) then
+        local show_opts = pos or {}
+        show_opts.preserve_focus = opts.auto or nil
+        require("mrcritic.view").show(path, show_opts)
+      elseif not opts.auto then
+        require("mrcritic.picker").files()
+      end
+
+      local msg = string.format("%s reloaded: %d files · %s", label(s), #s.files, M.progress_text())
+      if gone then
+        msg = msg .. string.format(" · %s is no longer in the diff", path)
+      end
+      util.notify(msg)
+      if stale > 0 then
+        util.warn(string.format("%d pending comments were written for an older commit, check their lines", stale))
+      end
+    end)
+  end
+
+  if opts.pr then
+    apply(opts.pr)
+    return
+  end
+  s.provider:get(s.number, function(gerr, pr)
+    if M.session ~= s then
+      return
+    end
+    if gerr then
+      s.reloading = false
+      util.error("Reload failed: " .. gerr)
+      return
+    end
+    apply(pr)
+  end)
 end
 
 function M.reload_threads(cb)
@@ -592,10 +804,12 @@ function M.status()
   if not s then
     return ""
   end
-  local parts = {
-    label(s),
-    string.format("✓%d/%d", M.progress().done, #s.files),
-  }
+  local parts = { label(s) }
+  local note = M.upstream_note()
+  if note ~= "" then
+    parts[#parts + 1] = note
+  end
+  parts[#parts + 1] = string.format("✓%d/%d", M.progress().done, #s.files)
   if #s.pending > 0 then
     parts[#parts + 1] = #s.pending .. " ✎"
   end

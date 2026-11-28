@@ -32,6 +32,16 @@ M.defaults = {
   -- After marking a file reviewed in the diff view, open the next unreviewed file
   advance_on_reviewed = false,
 
+  -- Seconds between background checks for new commits / state changes of the open MR
+  -- (0 = off, values below 30 are treated as 30). <leader>mr / :MRCritic with an open review
+  -- triggers a check as well.
+  update_check_interval = 60,
+
+  -- Automatically reload the review in place when new commits arrive upstream: the file being
+  -- viewed is re-rendered at the new head keeping the cursor position, drafts and reviewed marks
+  -- survive. Beware: with ai.auto_summary/auto_review every reload also reruns the agent.
+  auto_refresh = false,
+
   -- Buffer-local keymaps inside the review diff view. Set any of them to false to disable.
   keymaps = {
     comment = "c", -- add comment (normal / visual for a range)
@@ -56,6 +66,7 @@ M.defaults = {
     findings = "gF",
     info = "p",
     goto_file = "gd",
+    refresh = "U", -- reload the review at the upstream head (new commits)
     submit = "S",
     close = "Q",
     toggle_inline = "gA", -- show / collapse full comment text under the lines

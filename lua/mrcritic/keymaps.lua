@@ -36,6 +36,7 @@ M.actions = {
   findings = { "n", function() require("mrcritic.picker").findings() end, "AI recommendations" },
   info = { "n", function() R().info() end, "MR description" },
   goto_file = { "n", function() V().goto_file() end, "Open working-tree file" },
+  refresh = { "n", function() R().refresh() end, "Reload review at upstream head" },
   submit = { "n", function() R().submit() end, "Submit review" },
   close = { "n", function() R().close() end, "Close review" },
   toggle_inline = { "n", function() V().toggle_inline() end, "Show / collapse inline comments" },
@@ -47,7 +48,7 @@ M.order = {
   "comment", "suggest", "reply", "edit", "delete", "open",
   "next_thread", "prev_thread",
   "summary", "findings", "next_finding", "prev_finding", "accept", "dismiss",
-  "toggle_inline", "info", "goto_file", "submit", "close", "help",
+  "toggle_inline", "info", "goto_file", "refresh", "submit", "close", "help",
 }
 
 function M.attach(buf)

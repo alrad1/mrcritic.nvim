@@ -265,8 +265,16 @@ function M.files()
   local only_unreviewed = false
   M.pick({
     title = function()
-      return string.format("%s · %s%s", R().label(s), R().progress_text(), only_unreviewed and " · showing unreviewed" or "")
-        .. ai_note()
+      local parts = { R().label(s) }
+      local note = R().upstream_note()
+      if note ~= "" then
+        parts[#parts + 1] = note
+      end
+      parts[#parts + 1] = R().progress_text()
+      if only_unreviewed then
+        parts[#parts + 1] = "showing unreviewed"
+      end
+      return table.concat(parts, " · ") .. ai_note()
     end,
     allow_empty = true,
     items = function()

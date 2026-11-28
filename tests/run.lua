@@ -378,6 +378,208 @@ test("style examples", function()
   eq(mem.style_examples("o/b", 1), { "Вынеси это в отдельную функцию" })
 end)
 
+test("check_updates detects upstream changes exactly once", function()
+  local review = require("mrcritic.review")
+  local util = require("mrcritic.util")
+  local head, state, calls = "sha-orig", "OPEN", 0
+  local provider = {
+    label = "PR",
+    get = function(_, _, cb)
+      calls = calls + 1
+      cb(nil, { head_sha = head, state = state })
+    end,
+  }
+  review.session = {
+    provider = provider,
+    repo = "o/r",
+    number = 1,
+    head_sha = "sha-orig",
+    pr = { state = "OPEN" },
+    files = {},
+    by_path = {},
+    threads = {},
+    pending = {},
+    reviewed = {},
+    dismissed = {},
+    findings = {},
+    content = {},
+  }
+  local notes = {}
+  local orig_notify = util.notify
+  util.notify = function(msg)
+    notes[#notes + 1] = msg
+  end
+  local function last_note()
+    return notes[#notes] or ""
+  end
+  local function count()
+    return #notes
+  end
+
+  -- nothing changed: silent
+  review.check_updates()
+  eq(calls, 1)
+  eq(count(), 0)
+  eq(review.upstream_note(), "")
+
+  -- new commits: warned once, sticky note appears
+  head = "sha-new"
+  review.check_updates()
+  eq(calls, 2)
+  eq(count(), 1)
+  assert(last_note():find("new commits", 1, true), "warns about new commits")
+  assert(last_note():find("press U", 1, true), "points at the reload key (keymaps.refresh is set)")
+  eq(review.upstream_note(), "↑ new commits upstream")
+
+  -- same upstream state: not reported again
+  review.check_updates()
+  eq(calls, 3)
+  eq(count(), 1)
+
+  -- without the keymap the message falls back to the command name
+  local km = require("mrcritic.config").get().keymaps
+  local saved_refresh_key = km.refresh
+  km.refresh = false
+  head = "sha-keyless"
+  review.check_updates()
+  eq(count(), 2)
+  assert(last_note():find(":MRCritic refresh", 1, true), "falls back to the command name")
+  km.refresh = saved_refresh_key
+
+  -- overlap guard: a second check while one is in flight does not hit the provider
+  provider.get = function(_, _, cb)
+    calls = calls + 1
+    vim.defer_fn(function()
+      cb(nil, { head_sha = head, state = state })
+    end, 50)
+  end
+  review.check_updates()
+  review.check_updates()
+  eq(calls, 5)
+  vim.wait(500, function()
+    return not review.session.checking_updates
+  end)
+  provider.get = function(_, _, cb)
+    calls = calls + 1
+    cb(nil, { head_sha = head, state = state })
+  end
+
+  -- even newer commits: reported again
+  head = "sha-newer"
+  review.check_updates()
+  eq(count(), 3)
+  assert(last_note():find("new commits", 1, true))
+
+  -- merged: state message wins over the commits one
+  state = "MERGED"
+  review.check_updates()
+  eq(count(), 4)
+  assert(last_note():find("merged", 1, true), "warns about the merge")
+  assert(review.upstream_note():find("merged", 1, true), "note shows the merge")
+
+  -- statusline carries the note
+  assert(review.status():find("merged", 1, true), "status() mentions the merge")
+
+  util.notify = orig_notify
+  review.session = nil
+end)
+
+test("refresh reloads in place preserving user state", function()
+  local review = require("mrcritic.review")
+  local util = require("mrcritic.util")
+  local P1 = "@@ -1 +1 @@\n-x\n+y"
+  local P2 = "@@ -1 +1,2 @@\n-x\n+y\n+y2"
+  local head = "sha2"
+  local provider = {
+    label = "PR",
+    get = function(_, _, cb)
+      cb(nil, { number = 1, head_sha = head, base_sha = "b1", state = "OPEN", title = "t", author = "a" })
+    end,
+    files = function(_, _, cb)
+      cb(nil, {
+        { path = "a.go", status = "modified", additions = 2, deletions = 1, patch = P2 },
+        { path = "b.go", status = "added", additions = 1, deletions = 0, patch = "@@ -0,0 +1 @@\n+z" },
+      })
+    end,
+    threads = function(_, _, cb)
+      cb(nil, {})
+    end,
+    merge_base = function(_, _, _, cb)
+      cb(nil, "mb2")
+    end,
+  }
+  local old_file = { path = "a.go", status = "modified", additions = 1, deletions = 1, patch = P1, index = 1 }
+  old_file.hunks = diff.parse_patch(P1)
+  old_file.commentable = diff.commentable(old_file.hunks)
+  review.session = {
+    provider = provider,
+    repo = "o/r",
+    number = 1,
+    root = "/tmp",
+    head_sha = "sha1",
+    base_sha = "mb1",
+    pr = { state = "OPEN" },
+    files = { old_file },
+    by_path = { ["a.go"] = old_file },
+    threads = {},
+    pending = { { id = "p1", head_sha = "sha1", path = "a.go", line = 1, body = "draft" } },
+    reviewed = { ["a.go"] = util.hash("" .. "\0" .. "modified" .. "\0" .. P1) },
+    dismissed = { d1 = true },
+    findings = { { id = "f1", path = "a.go", line = 1, body = "x" } },
+    summary = "old summary",
+    content = { stale = "cache" },
+    upstream = { head_sha = "sha2", state = "OPEN" },
+  }
+  local s = review.session
+  eq(review.review_state("a.go"), "reviewed")
+
+  review.refresh({ auto = true })
+
+  eq(s.head_sha, "sha2")
+  eq(s.base_sha, "mb2")
+  eq(#s.files, 2)
+  assert(s.by_path["b.go"], "new file indexed")
+  assert(s.by_path["a.go"].hunks, "patches reparsed")
+  eq(s.upstream, nil)
+  eq(s.summary, nil)
+  eq(s.findings, {})
+  eq(s.content, {})
+  eq(s.reloading, false)
+  -- user state survives
+  eq(#s.pending, 1)
+  eq(s.dismissed.d1, true)
+  eq(review.review_state("a.go"), "changed") -- patch hash no longer matches
+  assert(review.review_state("b.go") == nil, "new file unreviewed")
+
+  -- manual mode without a view falls back to the files picker
+  local picker = require("mrcritic.picker")
+  local orig_files = picker.files
+  local picked = false
+  picker.files = function()
+    picked = true
+  end
+  review.refresh()
+  assert(picked, "manual refresh without a view opens the files picker")
+  picker.files = orig_files
+
+  -- auto_refresh wiring: a detected divergence reloads without any keypress
+  local cfg = require("mrcritic.config").get()
+  cfg.auto_refresh = true
+  head = "sha3"
+  local notes = {}
+  local orig_notify = util.notify
+  util.notify = function(msg)
+    notes[#notes + 1] = msg
+  end
+  review.check_updates()
+  util.notify = orig_notify
+  eq(s.head_sha, "sha3")
+  assert(notes[1] and notes[1]:find("reloading", 1, true), "auto reload announced")
+  cfg.auto_refresh = false
+
+  review.session = nil
+end)
+
 -- every module loads
 for _, m in ipairs({ "mrcritic", "mrcritic.review", "mrcritic.view", "mrcritic.picker", "mrcritic.comments", "mrcritic.keymaps", "mrcritic.health", "mrcritic.providers", "mrcritic.providers.gitlab" }) do
   test("require " .. m, function()
