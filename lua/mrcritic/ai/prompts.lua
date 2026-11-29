@@ -79,7 +79,8 @@ function M.review(s, diff_text, omitted, opts)
   }
   if #examples > 0 then
     parts[#parts + 1] = ""
-    parts[#parts + 1] = "Real review comments written by this reviewer (style reference — NOT findings for this diff):"
+    parts[#parts + 1] =
+      "Real review comments written by this reviewer (style reference — NOT findings for this diff):"
     parts[#parts + 1] = "<reviewer_comments>"
     for _, e in ipairs(examples) do
       parts[#parts + 1] = "<comment>" .. e .. "</comment>"
@@ -102,13 +103,13 @@ function M.review(s, diff_text, omitted, opts)
     "Rules for findings:",
     "- Only lines that appear in the diff. Prefer side RIGHT (R<n>); use side LEFT (L<n>) only for removed code.",
     "- `line` is the last line of the commented range, `start_line` the first one (or null for a single line).",
-    "- Follow the checklist first (set `rule` to its id, e.g. \"R3\"); use rule \"general\" only for real defects.",
+    '- Follow the checklist first (set `rule` to its id, e.g. "R3"); use rule "general" only for real defects.',
     "- No praise, no restating the code, no style nitpicks unless the checklist asks for them.",
     "- `body` is the exact text of a review comment that will be posted under the reviewer's name, as is.",
     "  Write it ONLY in " .. language .. " (code identifiers stay as they are), even if the code or the PR is in",
     "  another language. Imitate the reviewer: the same length, tone, formality, phrasing, punctuation and",
     "  typical openings as in <reviewer_comments> and the checklist examples. A colleague must not be able",
-    "  to tell it was not written by the reviewer: no AI phrasing (\"Consider…\", \"It might be worth…\"),",
+    '  to tell it was not written by the reviewer: no AI phrasing ("Consider…", "It might be worth…"),',
     "  no headings, no bold labels, no rule ids, no severity, no greetings.",
     "- `title` is a 3-7 word label in " .. language .. " (shown only to the reviewer).",
     "- `suggestion` (optional) is the exact replacement code for lines start_line..line (no markdown fences);",

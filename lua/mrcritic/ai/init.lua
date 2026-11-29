@@ -35,7 +35,9 @@ end
 
 -- Everything that changes the findings: learned rules, project rules, output language, prompt version.
 local function rules_hash(s)
-  return util.hash(table.concat({ memory.rules(), memory.project_rules(s.root), M.comment_language(), PROMPT_VERSION }, "\0"))
+  return util.hash(
+    table.concat({ memory.rules(), memory.project_rules(s.root), M.comment_language(), PROMPT_VERSION }, "\0")
+  )
 end
 
 local function input(s)
@@ -165,11 +167,13 @@ function M.review(s)
   local project = memory.project_rules(s.root)
   local hash = rules_hash(s)
   local text, _, omitted = input(s)
-  util.notify(string.format(
-    "AI (%s): %s",
-    agent.label(),
-    rules == "" and "pre-review (no learned rules yet, only clear defects)…" or "pre-review with your rules…"
-  ))
+  util.notify(
+    string.format(
+      "AI (%s): %s",
+      agent.label(),
+      rules == "" and "pre-review (no learned rules yet, only clear defects)…" or "pre-review with your rules…"
+    )
+  )
   local prompt = prompts.review(s, text, omitted, {
     rules = rules,
     project_rules = project,
@@ -206,7 +210,13 @@ function M.review(s)
     end
     require("mrcritic.view").refresh()
     local n = #R().active_findings()
-    util.notify(string.format("AI: %d recommendation(s)%s", n, n > 0 and (" (" .. key_hint("findings", ":MRCritic findings") .. ")") or ""))
+    util.notify(
+      string.format(
+        "AI: %d recommendation(s)%s",
+        n,
+        n > 0 and (" (" .. key_hint("findings", ":MRCritic findings") .. ")") or ""
+      )
+    )
   end)
 end
 

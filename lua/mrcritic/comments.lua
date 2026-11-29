@@ -242,7 +242,11 @@ function M.accept(finding)
     body = body .. "\n\n```suggestion\n" .. finding.suggestion .. "\n```"
   end
   ui.editor({
-    title = string.format("AI → your draft %s:%s (save = keep, cancel = leave as AI)", finding.path, range_str(finding.start_line, finding.line or 0)),
+    title = string.format(
+      "AI → your draft %s:%s (save = keep, cancel = leave as AI)",
+      finding.path,
+      range_str(finding.start_line, finding.line or 0)
+    ),
     lines = util.split_lines(body),
     insert = false,
     on_submit = function(text)
@@ -324,7 +328,8 @@ function M.show()
     add_body(p.body)
   end
   for _, f in ipairs(items.findings) do
-    lines[#lines + 1] = string.format("**⚑ AI, not sent** · %s%s", f.severity or "warning", f.rule and (" · " .. f.rule) or "")
+    lines[#lines + 1] =
+      string.format("**⚑ AI, not sent** · %s%s", f.severity or "warning", f.rule and (" · " .. f.rule) or "")
     add_body(f.body)
     if f.suggestion and f.suggestion ~= "" then
       lines[#lines + 1] = "```" .. (vim.bo.filetype or "")

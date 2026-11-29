@@ -214,13 +214,30 @@ end)
 test("unified view render and cursor translation", function()
   local view = require("mrcritic.view")
   local review = require("mrcritic.review")
-  local f = { path = "x.go", status = "modified", index = 1, additions = 2, deletions = 1, patch = "@@ -2,2 +2,3 @@\n a\n-b\n+B\n+C\n c" }
+  local f = {
+    path = "x.go",
+    status = "modified",
+    index = 1,
+    additions = 2,
+    deletions = 1,
+    patch = "@@ -2,2 +2,3 @@\n a\n-b\n+B\n+C\n c",
+  }
   f.hunks = diff.parse_patch(f.patch)
   f.commentable = diff.commentable(f.hunks)
   review.session = {
-    repo = "o/r", number = 1, root = "/tmp", head_sha = "h", base_sha = "b",
-    files = { f }, by_path = { ["x.go"] = f },
-    threads = {}, pending = {}, reviewed = {}, dismissed = {}, findings = {}, content = {},
+    repo = "o/r",
+    number = 1,
+    root = "/tmp",
+    head_sha = "h",
+    base_sha = "b",
+    files = { f },
+    by_path = { ["x.go"] = f },
+    threads = {},
+    pending = {},
+    reviewed = {},
+    dismissed = {},
+    findings = {},
+    content = {},
     provider = { label = "MR" },
   }
   local s = review.session
@@ -374,7 +391,10 @@ test("style examples", function()
     { kind = "comment", repo = "o/a", body = "ok" },
     { kind = "dismissed", repo = "o/a", body = "AI: something long enough" },
   })
-  eq(mem.style_examples("o/a", 5), { "Тут нужна проверка ошибки", "Вынеси это в отдельную функцию" })
+  eq(
+    mem.style_examples("o/a", 5),
+    { "Тут нужна проверка ошибки", "Вынеси это в отдельную функцию" }
+  )
   eq(mem.style_examples("o/b", 1), { "Вынеси это в отдельную функцию" })
 end)
 
@@ -581,7 +601,17 @@ test("refresh reloads in place preserving user state", function()
 end)
 
 -- every module loads
-for _, m in ipairs({ "mrcritic", "mrcritic.review", "mrcritic.view", "mrcritic.picker", "mrcritic.comments", "mrcritic.keymaps", "mrcritic.health", "mrcritic.providers", "mrcritic.providers.gitlab" }) do
+for _, m in ipairs({
+  "mrcritic",
+  "mrcritic.review",
+  "mrcritic.view",
+  "mrcritic.picker",
+  "mrcritic.comments",
+  "mrcritic.keymaps",
+  "mrcritic.health",
+  "mrcritic.providers",
+  "mrcritic.providers.gitlab",
+}) do
   test("require " .. m, function()
     require(m)
   end)

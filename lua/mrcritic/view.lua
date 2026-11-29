@@ -659,7 +659,12 @@ local function render_marks_unified(s)
       local replies = #r.thread_chain(t) - 1
       local suffix = replies > 0 and string.format(" (+%d)", replies) or ""
       local side_note = t.side == "LEFT" and " (removed line)" or ""
-      mark(bl, "💬", "DiagnosticInfo", string.format("@%s%s%s: %s", t.author, suffix, side_note, util.first_line(t.body, 70)))
+      mark(
+        bl,
+        "💬",
+        "DiagnosticInfo",
+        string.format("@%s%s%s: %s", t.author, suffix, side_note, util.first_line(t.body, 70))
+      )
     end
   end
 
@@ -668,7 +673,10 @@ local function render_marks_unified(s)
     if inline then
       mark(bl, "✎", "DiagnosticWarn")
       local who = (p.source == "ai" and "draft (from AI)" or "draft") .. (p.side == "LEFT" and " · removed line" or "")
-      lines_under(bl, block(width, who .. hints({ { "edit", "edit" }, { "delete", "delete" } }), "DiagnosticWarn", p.body, "Normal"))
+      lines_under(
+        bl,
+        block(width, who .. hints({ { "edit", "edit" }, { "delete", "delete" } }), "DiagnosticWarn", p.body, "Normal")
+      )
     else
       mark(bl, "✎", "DiagnosticWarn", "draft: " .. util.first_line(p.body, 70))
     end
@@ -680,7 +688,8 @@ local function render_marks_unified(s)
       local hl = SEVERITY_HL[fd.severity] or "DiagnosticWarn"
       if inline then
         mark(bl, "⚑", hl)
-        local header = "AI suggests (not sent)" .. (fd.rule and (" · " .. fd.rule) or "")
+        local header = "AI suggests (not sent)"
+          .. (fd.rule and (" · " .. fd.rule) or "")
           .. hints({ { "edit", "edit & keep" }, { "delete", "delete" } })
         lines_under(bl, block(width, header, hl, fd.body, "Comment", fd.suggestion))
       else
@@ -768,7 +777,12 @@ function M.render_marks()
         if not t.outdated then
           local replies = #r.thread_chain(t) - 1
           local suffix = replies > 0 and string.format(" (+%d)", replies) or ""
-          mark(t.line, "💬", "DiagnosticInfo", string.format("@%s%s: %s", t.author, suffix, util.first_line(t.body, 70)))
+          mark(
+            t.line,
+            "💬",
+            "DiagnosticInfo",
+            string.format("@%s%s: %s", t.author, suffix, util.first_line(t.body, 70))
+          )
         end
       end
 
@@ -776,7 +790,16 @@ function M.render_marks()
         if inline then
           mark(p.line, "✎", "DiagnosticWarn")
           local who = p.source == "ai" and "draft (from AI)" or "draft"
-          lines_under(p.line, block(width, who .. hints({ { "edit", "edit" }, { "delete", "delete" } }), "DiagnosticWarn", p.body, "Normal"))
+          lines_under(
+            p.line,
+            block(
+              width,
+              who .. hints({ { "edit", "edit" }, { "delete", "delete" } }),
+              "DiagnosticWarn",
+              p.body,
+              "Normal"
+            )
+          )
         else
           mark(p.line, "✎", "DiagnosticWarn", "draft: " .. util.first_line(p.body, 70))
         end
@@ -787,7 +810,8 @@ function M.render_marks()
           local hl = SEVERITY_HL[fd.severity] or "DiagnosticWarn"
           if inline then
             mark(fd.line, "⚑", hl)
-            local header = "AI suggests (not sent)" .. (fd.rule and (" · " .. fd.rule) or "")
+            local header = "AI suggests (not sent)"
+              .. (fd.rule and (" · " .. fd.rule) or "")
               .. hints({ { "edit", "edit & keep" }, { "delete", "delete" } })
             lines_under(fd.line, block(width, header, hl, fd.body, "Comment", fd.suggestion))
           else
@@ -827,7 +851,15 @@ function M.cursor_ctx()
   end
   local buf = vim.api.nvim_get_current_buf()
   if not info.unified then
-    return { path = info.path, side = info.side, line = l2, start_line = l1, buf = buf, buf_line = l2, buf_start_line = l1 }
+    return {
+      path = info.path,
+      side = info.side,
+      line = l2,
+      start_line = l1,
+      buf = buf,
+      buf_line = l2,
+      buf_start_line = l1,
+    }
   end
   -- unified mode: translate buffer lines to file positions
   local u = M.unified[buf]

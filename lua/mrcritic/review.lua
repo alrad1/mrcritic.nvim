@@ -78,9 +78,13 @@ local function start_update_timer()
   if not update_timer then
     return
   end
-  update_timer:start(interval * 1000, interval * 1000, vim.schedule_wrap(function()
-    M.check_updates()
-  end))
+  update_timer:start(
+    interval * 1000,
+    interval * 1000,
+    vim.schedule_wrap(function()
+      M.check_updates()
+    end)
+  )
 end
 
 -- Every call hits the API (overlap-guarded): the timer self-limits by its interval and manual
@@ -486,7 +490,11 @@ function M.items_at(path, side, line)
     end
   end
   for _, f in ipairs(M.active_findings(path)) do
-    if not f.general and f.side == side and (f.line == line or (f.start_line and line >= f.start_line and line <= f.line)) then
+    if
+      not f.general
+      and f.side == side
+      and (f.line == line or (f.start_line and line >= f.start_line and line <= f.line))
+    then
       res.findings[#res.findings + 1] = f
     end
   end
@@ -727,7 +735,9 @@ function M.submit(event)
         label(s),
         ev,
         #inline,
-        #M.active_findings() > 0 and string.format(" · %d AI recommendation(s) not kept = not sent", #M.active_findings()) or ""
+        #M.active_findings() > 0
+            and string.format(" · %d AI recommendation(s) not kept = not sent", #M.active_findings())
+          or ""
       ),
       lines = lines,
       allow_empty = true,

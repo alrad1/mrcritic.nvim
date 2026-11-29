@@ -588,8 +588,7 @@ function M.open()
     local cmdline = spec.cmd and table.concat(spec.cmd, " ") or ""
     lines[#lines + 1] = "  cmd: " .. util.first_line(cmdline, 66)
     kinds[#kinds + 1] = "info"
-    lines[#lines + 1] = M.has_saved()
-        and "  ● saved defaults active — they override setup() (r reverts)"
+    lines[#lines + 1] = M.has_saved() and "  ● saved defaults active — they override setup() (r reverts)"
       or "  ○ session values — press s to make them the startup defaults"
     kinds[#kinds + 1] = "info"
 
@@ -639,7 +638,9 @@ function M.open()
 
   vim.keymap.set("n", "s", function()
     local ok, err = pcall(M.save)
-    util.notify(ok and "Settings saved as startup defaults (" .. settings_path() .. ")" or ("Save failed: " .. tostring(err)))
+    util.notify(
+      ok and "Settings saved as startup defaults (" .. settings_path() .. ")" or ("Save failed: " .. tostring(err))
+    )
     redraw()
   end, { buffer = buf, nowait = true })
 

@@ -83,8 +83,13 @@ function M.style_examples(repo, n)
   for i = #journal, 1, -1 do
     local e = journal[i]
     local body = vim.trim(e.body or "")
-    if (e.kind == "comment" or e.kind == "imported" or e.kind == "accepted") and #body >= 15 and #body <= 600
-      and not body:find("```suggestion", 1, true) and not seen[body] then
+    if
+      (e.kind == "comment" or e.kind == "imported" or e.kind == "accepted")
+      and #body >= 15
+      and #body <= 600
+      and not body:find("```suggestion", 1, true)
+      and not seen[body]
+    then
       seen[body] = true
       local list = (repo and e.repo == repo) and same or other
       list[#list + 1] = body
@@ -251,7 +256,13 @@ function M.import(opts)
     end)
   end
   with_provider(function(prov)
-    util.notify(string.format("Importing your review comments (%s, last %d reviewed MRs)…", opts.scope or "repo", opts.limit or 30))
+    util.notify(
+      string.format(
+        "Importing your review comments (%s, last %d reviewed MRs)…",
+        opts.scope or "repo",
+        opts.limit or 30
+      )
+    )
     prov:my_review_comments(opts, function(err, comments, n_prs)
       if err then
         util.error("Import failed: " .. err)
@@ -286,15 +297,18 @@ end
 function M.open_rules()
   local p = M.paths().rules
   if vim.fn.filereadable(p) == 0 then
-    util.write_file(p, table.concat({
-      "## R1. <short title>",
-      "- weight: 1",
-      "- scope: any",
-      "- check: <what to look for in a diff>",
-      "- why: <why it matters>",
-      '- example: "<typical comment>"',
-      "",
-    }, "\n"))
+    util.write_file(
+      p,
+      table.concat({
+        "## R1. <short title>",
+        "- weight: 1",
+        "- scope: any",
+        "- check: <what to look for in a diff>",
+        "- why: <why it matters>",
+        '- example: "<typical comment>"',
+        "",
+      }, "\n")
+    )
   end
   vim.cmd("tabedit " .. vim.fn.fnameescape(p))
 end
@@ -319,7 +333,11 @@ function M.stats()
   for k, n in pairs(kinds) do
     lines[#lines + 1] = string.format("  - %s: %d", k, n)
   end
-  lines[#lines + 1] = string.format("- rules: **%d**%s", n_rules, m.distilled_at and (" (updated " .. os.date("%Y-%m-%d %H:%M", m.distilled_at) .. ")") or "")
+  lines[#lines + 1] = string.format(
+    "- rules: **%d**%s",
+    n_rules,
+    m.distilled_at and (" (updated " .. os.date("%Y-%m-%d %H:%M", m.distilled_at) .. ")") or ""
+  )
   lines[#lines + 1] = "- files: `" .. M.paths().dir .. "`"
   lines[#lines + 1] = ""
   if rules ~= "" then

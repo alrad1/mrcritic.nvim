@@ -1,0 +1,206 @@
+*mrcritic.txt*  Review GitHub pull requests in Neovim
+
+==============================================================================
+CONTENTS                                                    *mrcritic-contents*
+
+  1. Introduction ............................ |mrcritic-introduction|
+  2. Requirements ............................ |mrcritic-requirements|
+  3. Installation ............................ |mrcritic-installation|
+  4. Usage ................................... |mrcritic-usage|
+  5. Commands ................................ |mrcritic-commands|
+  6. Keymaps ................................. |mrcritic-keymaps|
+  7. Configuration ........................... |mrcritic-configuration|
+  8. AI summary and pre-review ............... |mrcritic-ai|
+  9. Memory .................................. |mrcritic-memory|
+ 10. API ..................................... |mrcritic-api|
+
+==============================================================================
+1. INTRODUCTION                                        *mrcritic-introduction*
+
+mrcritic.nvim lets you review GitHub pull requests without leaving Neovim:
+
+- merge-base <-> head diffs rendered over full files (split or unified);
+- comments and suggestions accumulated locally and submitted as one atomic
+  review (Comment / Approve / Request changes);
+- per-file review progress tracking, surviving restarts;
+- a local AI agent (Claude Code, Codex, pi, or any CLI) that learns from your
+  past reviews and pre-checks new PRs for the things you usually flag.
+
+==============================================================================
+2. REQUIREMENTS                                        *mrcritic-requirements*
+
+- Neovim >= 0.10
+- git
+- GitHub CLI (`gh`), authenticated via `gh auth login`
+- optional: telescope.nvim (falls back to |vim.ui.select|)
+- for AI features: `claude`, `codex` or `pi` CLI — or your own
+
+Run `:checkhealth mrcritic` to verify your environment.
+
+==============================================================================
+3. INSTALLATION                                        *mrcritic-installation*
+
+With lazy.nvim: >lua
+
+    {
+      "alrad1/mrcritic.nvim",
+      dependencies = { "nvim-telescope/telescope.nvim" },
+      opts = {
+        ai = {
+          enabled = true,
+          agent = "claude", -- "claude" | "codex" | "pi" | your own key
+        },
+      },
+    }
+<
+`opts` are optional: the plugin works with defaults out of the box.
+
+==============================================================================
+4. USAGE                                                      *mrcritic-usage*
+
+`<leader>mr` works out of the box: with no open review it shows the PR list;
+with an open review it jumps back to its tab, checking for new upstream
+commits along the way.
+
+1. `:MRCritic` — open the PR list (a star marks PRs where your review is
+   requested), with description preview.
+2. Selecting a PR opens the file picker (reviewed/threads/drafts/AI icons)
+   with patch preview.
+3. A file opens in a tab: BASE on the left, HEAD on the right (or unified,
+   see `diff_mode`).
+4. Comments accumulate locally and survive restarts.
+5. `S` submits everything as one review with a summary.
+
+Comments are only accepted on lines inside diff hunks — the plugin warns you
+elsewhere.
+
+==============================================================================
+5. COMMANDS                                                *mrcritic-commands*
+
+                                                                        >
+    :MRCritic                         PR list
+    :MRCritic list <search>           list with search (gh search syntax)
+    :MRCritic 123 | owner/repo#123 | <url>
+    :MRCritic files | threads | pending | findings | summary | info
+    :MRCritic progress | reviewed
+    :MRCritic submit [comment|approve|request_changes]
+    :MRCritic refresh | close | help
+    :MRCritic ai summary | review | cancel | log | status | use <agent>
+    :MRCritic settings                agent, provider, model, behavior
+    :MRCritic learn import [repo|all] [N] | distill | rules | stats
+<
+==============================================================================
+6. KEYMAPS                                                  *mrcritic-keymaps*
+
+Buffer-local keymaps inside the review diff view:
+
+    c / s       comment / suggestion (visual mode — range)
+    r           reply to the thread on the line (posted immediately)
+    e / x       edit / delete a draft or AI recommendation on the line
+    <CR>        everything on the line: threads, drafts, AI
+    a / X       same, restricted to AI recommendations
+    gA          show / collapse full comment text under the lines
+    ]a / [a     next / previous AI recommendation
+    ]t / [t     next / previous comment
+    ]c / [c     next / previous change
+    ]f / [f     next / previous file
+    f           file picker
+    R           mark file reviewed
+    ]u / [u     next / previous unreviewed file
+    gs / gF     AI summary / findings picker
+    p / gd      PR description / open working-tree file in a new tab
+    U           reload the review at the upstream head
+    S / Q / g?  submit / close review / help
+
+In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
+Every keymap can be remapped or disabled (`false`) in the `keymaps` table.
+
+==============================================================================
+7. CONFIGURATION                                      *mrcritic-configuration*
+
+See |mrcritic-installation| for the lazy.nvim spec. Notable options
+(defaults shown): >lua
+
+    require("mrcritic").setup({
+      provider = "auto",          -- "auto" | "github" | "gitlab" (planned)
+      inline_comments = true,     -- full comment text under code lines
+      diff_mode = "split",        -- "split" | "unified"
+      advance_on_reviewed = false,
+      update_check_interval = 60, -- seconds; 0 disables background checks
+      auto_refresh = false,       -- reload in place when new commits arrive
+      global_keymaps = {
+        open = "<leader>mr",
+        reviewed = false,
+      },
+      keymaps = { ... },          -- see |mrcritic-keymaps|
+      ai = {
+        enabled = false,
+        agent = "claude",
+        auto_summary = true,
+        auto_review = true,
+        agents = {
+          -- your own agent is just an argv; the prompt goes to stdin,
+          -- the answer is read from stdout:
+          my = { cmd = { "my-llm", "--json" }, label = "my-llm · v2" },
+        },
+      },
+    })
+<
+Run-time configuration UI: `:MRCritic settings` — `s` saves as startup
+defaults, `r` reverts to your `setup()` config.
+
+==============================================================================
+8. AI SUMMARY AND PRE-REVIEW                                     *mrcritic-ai*
+
+With `ai.enabled = true`, opening a PR starts in the background:
+
+- summary (`gs`) — risk assessment, TL;DR, risks, suggested reading order;
+- pre-review — recommendations right in the code, validated against the real
+  diff, written in your language and style (copied from your past comments).
+
+Ground rules:
+
+- `e`/`a` turn a recommendation into your (editable) draft;
+- `x`/`X` dismiss it — remembered as negative feedback;
+- AI never sends anything by itself — `S` submits only your drafts;
+- results are cached per head sha: reruns happen on new commits, rule
+  changes, or manually via `:MRCritic ai review`.
+
+The agent runs non-interactively in the repository root with read-only
+tools.
+
+==============================================================================
+9. MEMORY                                                  *mrcritic-memory*
+
+- Your submitted comments and accepted/dismissed AI recommendations go into
+  a journal.
+- Every `memory.distill_every` observations the agent rewrites `rules.md` —
+  your personal checklist, fed into the pre-review of every new PR.
+- Bootstrap: `:MRCritic learn import` — import your past comments
+  (`all 100` — across all repositories).
+- `:MRCritic learn rules` — open the checklist (hand-editable); team rules
+  live in `.mrcritic.md` in the repo root.
+
+Data lives in `stdpath("data")/mrcritic/`: `memory/`, `reviews/` (drafts and
+progress), `ai/` (cache).
+
+==============================================================================
+10. API                                                        *mrcritic-api*
+
+                                                              *mrcritic.setup()*
+setup({opts})           Apply configuration.
+
+                                                        *mrcritic.command()*
+command({args})         Run a command as in `:MRCritic {args}`.
+
+                                                             *mrcritic.open()*
+open({ref})             Open a PR by number, `owner/repo#number` or URL.
+
+                                                           *mrcritic.status()*
+status()                Statusline string, e.g.
+                        `PR #42 · ✓3/10 · 2 ✎ · 4 ⚑ · AI: review 12s`.
+
+                                                          *mrcritic.session()*
+session()               Current review session table (or nil).
+
+vim:tw=78:ts=8:noet:ft=help:norl:

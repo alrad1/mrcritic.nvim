@@ -1,9 +1,14 @@
 # mrcritic.nvim
 
+[![test](https://github.com/alrad1/mrcritic.nvim/actions/workflows/test.yml/badge.svg)](https://github.com/alrad1/mrcritic.nvim/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 Review GitHub pull requests in Neovim: merge-base ↔ head diffs over full files, comments and
 suggestions submitted as one atomic review, per-file progress tracking — plus a local AI agent
 (Claude Code, Codex, pi, any CLI) that learns from your past reviews and pre-checks new PRs
 for the things you usually flag.
+
+![demo](assets/demo.gif)
 
 Rewritten ideas of [pr.nvim](https://github.com/0xKitsune/pr.nvim).
 
@@ -17,7 +22,7 @@ Rewritten ideas of [pr.nvim](https://github.com/0xKitsune/pr.nvim).
 
 ```lua
 {
-  "<user>/mrcritic.nvim", -- or dir = "~/self/mrcritic.nvim"
+  "alrad1/mrcritic.nvim",
   dependencies = { "nvim-telescope/telescope.nvim" },
   opts = {
     ai = {

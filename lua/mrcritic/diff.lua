@@ -227,7 +227,13 @@ end
 --   L<n>  = line n in the old version (side LEFT, removed lines)
 function M.annotate(file)
   local out = {}
-  local title = string.format("### %s (%s, +%d -%d)", file.path, file.status or "modified", file.additions or 0, file.deletions or 0)
+  local title = string.format(
+    "### %s (%s, +%d -%d)",
+    file.path,
+    file.status or "modified",
+    file.additions or 0,
+    file.deletions or 0
+  )
   if file.old_path and file.old_path ~= file.path then
     title = title .. " renamed from " .. file.old_path
   end

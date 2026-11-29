@@ -317,11 +317,7 @@ function P:submit_review(number, review, cb)
     end
   end
   local path = string.format("repos/%s/pulls/%d/reviews", self.repo, number)
-  job.json(
-    self:api({ "-X", "POST", path, "--input", "-" }),
-    { cwd = self.cwd, stdin = vim.json.encode(payload) },
-    cb
-  )
+  job.json(self:api({ "-X", "POST", path, "--input", "-" }), { cwd = self.cwd, stdin = vim.json.encode(payload) }, cb)
 end
 
 -- Your own historical top-level review comments, used to bootstrap the learning memory.

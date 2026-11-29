@@ -488,7 +488,13 @@ function M.findings()
       local lines = {
         string.format("# ⚑ %s", f.title or "AI"),
         "",
-        string.format("- `%s:%s` (%s)%s", f.path, f.general and "file" or tostring(f.line), f.side, f.general and " · outside the diff, goes to review summary" or ""),
+        string.format(
+          "- `%s:%s` (%s)%s",
+          f.path,
+          f.general and "file" or tostring(f.line),
+          f.side,
+          f.general and " · outside the diff, goes to review summary" or ""
+        ),
         string.format("- rule: %s · severity: %s", f.rule or "general", f.severity or "warning"),
         "",
       }

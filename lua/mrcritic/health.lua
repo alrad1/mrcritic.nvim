@@ -55,7 +55,9 @@ function M.check()
   local mem = require("mrcritic.ai.memory")
   local n = #mem.journal()
   local rules = mem.rules()
-  h.info(string.format("%s: %d observation(s), rules %s", mem.paths().dir, n, rules ~= "" and "present" or "not built yet"))
+  h.info(
+    string.format("%s: %d observation(s), rules %s", mem.paths().dir, n, rules ~= "" and "present" or "not built yet")
+  )
   if n == 0 then
     h.info("Bootstrap with `:MRCritic learn import` (your past review comments)")
   end

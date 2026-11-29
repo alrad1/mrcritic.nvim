@@ -14,41 +14,225 @@ end
 
 -- name -> { modes, fn, description }
 M.actions = {
-  comment = { { "n", "x" }, function() C().add("comment") end, "Add comment (visual: range)" },
-  suggest = { { "n", "x" }, function() C().add("suggestion") end, "Add suggestion (visual: range)" },
-  reply = { "n", function() C().reply() end, "Reply to thread on line" },
-  edit = { "n", function() C().edit() end, "Edit draft / AI recommendation on line" },
-  delete = { "n", function() C().delete() end, "Delete draft / AI recommendation on line" },
-  open = { "n", function() C().show() end, "Show threads / pending / AI on line" },
-  accept = { "n", function() C().accept_here() end, "Accept AI recommendation on line" },
-  dismiss = { "n", function() C().dismiss_here() end, "Dismiss AI recommendation on line" },
-  toggle_reviewed = { "n", function() R().toggle_reviewed() end, "Toggle file reviewed" },
-  next_unreviewed = { "n", function() R().next_unreviewed(1) end, "Next unreviewed file" },
-  prev_unreviewed = { "n", function() R().next_unreviewed(-1) end, "Previous unreviewed file" },
-  files = { "n", function() require("mrcritic.picker").files() end, "Changed files" },
-  next_file = { "n", function() R().step_file(1) end, "Next file" },
-  prev_file = { "n", function() R().step_file(-1) end, "Previous file" },
-  next_thread = { "n", function() V().jump_thread(1) end, "Next comment" },
-  prev_thread = { "n", function() V().jump_thread(-1) end, "Previous comment" },
-  next_finding = { "n", function() V().jump_finding(1) end, "Next AI recommendation" },
-  prev_finding = { "n", function() V().jump_finding(-1) end, "Previous AI recommendation" },
-  summary = { "n", function() require("mrcritic.ai").show_summary() end, "AI summary" },
-  findings = { "n", function() require("mrcritic.picker").findings() end, "AI recommendations" },
-  info = { "n", function() R().info() end, "MR description" },
-  goto_file = { "n", function() V().goto_file() end, "Open working-tree file" },
-  refresh = { "n", function() R().refresh() end, "Reload review at upstream head" },
-  submit = { "n", function() R().submit() end, "Submit review" },
-  close = { "n", function() R().close() end, "Close review" },
-  toggle_inline = { "n", function() V().toggle_inline() end, "Show / collapse inline comments" },
-  help = { "n", function() M.help() end, "Help" },
+  comment = {
+    { "n", "x" },
+    function()
+      C().add("comment")
+    end,
+    "Add comment (visual: range)",
+  },
+  suggest = {
+    { "n", "x" },
+    function()
+      C().add("suggestion")
+    end,
+    "Add suggestion (visual: range)",
+  },
+  reply = {
+    "n",
+    function()
+      C().reply()
+    end,
+    "Reply to thread on line",
+  },
+  edit = {
+    "n",
+    function()
+      C().edit()
+    end,
+    "Edit draft / AI recommendation on line",
+  },
+  delete = {
+    "n",
+    function()
+      C().delete()
+    end,
+    "Delete draft / AI recommendation on line",
+  },
+  open = {
+    "n",
+    function()
+      C().show()
+    end,
+    "Show threads / pending / AI on line",
+  },
+  accept = {
+    "n",
+    function()
+      C().accept_here()
+    end,
+    "Accept AI recommendation on line",
+  },
+  dismiss = {
+    "n",
+    function()
+      C().dismiss_here()
+    end,
+    "Dismiss AI recommendation on line",
+  },
+  toggle_reviewed = {
+    "n",
+    function()
+      R().toggle_reviewed()
+    end,
+    "Toggle file reviewed",
+  },
+  next_unreviewed = {
+    "n",
+    function()
+      R().next_unreviewed(1)
+    end,
+    "Next unreviewed file",
+  },
+  prev_unreviewed = {
+    "n",
+    function()
+      R().next_unreviewed(-1)
+    end,
+    "Previous unreviewed file",
+  },
+  files = {
+    "n",
+    function()
+      require("mrcritic.picker").files()
+    end,
+    "Changed files",
+  },
+  next_file = {
+    "n",
+    function()
+      R().step_file(1)
+    end,
+    "Next file",
+  },
+  prev_file = {
+    "n",
+    function()
+      R().step_file(-1)
+    end,
+    "Previous file",
+  },
+  next_thread = {
+    "n",
+    function()
+      V().jump_thread(1)
+    end,
+    "Next comment",
+  },
+  prev_thread = {
+    "n",
+    function()
+      V().jump_thread(-1)
+    end,
+    "Previous comment",
+  },
+  next_finding = {
+    "n",
+    function()
+      V().jump_finding(1)
+    end,
+    "Next AI recommendation",
+  },
+  prev_finding = {
+    "n",
+    function()
+      V().jump_finding(-1)
+    end,
+    "Previous AI recommendation",
+  },
+  summary = {
+    "n",
+    function()
+      require("mrcritic.ai").show_summary()
+    end,
+    "AI summary",
+  },
+  findings = {
+    "n",
+    function()
+      require("mrcritic.picker").findings()
+    end,
+    "AI recommendations",
+  },
+  info = {
+    "n",
+    function()
+      R().info()
+    end,
+    "MR description",
+  },
+  goto_file = {
+    "n",
+    function()
+      V().goto_file()
+    end,
+    "Open working-tree file",
+  },
+  refresh = {
+    "n",
+    function()
+      R().refresh()
+    end,
+    "Reload review at upstream head",
+  },
+  submit = {
+    "n",
+    function()
+      R().submit()
+    end,
+    "Submit review",
+  },
+  close = {
+    "n",
+    function()
+      R().close()
+    end,
+    "Close review",
+  },
+  toggle_inline = {
+    "n",
+    function()
+      V().toggle_inline()
+    end,
+    "Show / collapse inline comments",
+  },
+  help = {
+    "n",
+    function()
+      M.help()
+    end,
+    "Help",
+  },
 }
 
 M.order = {
-  "files", "next_file", "prev_file", "toggle_reviewed", "next_unreviewed", "prev_unreviewed",
-  "comment", "suggest", "reply", "edit", "delete", "open",
-  "next_thread", "prev_thread",
-  "summary", "findings", "next_finding", "prev_finding", "accept", "dismiss",
-  "toggle_inline", "info", "goto_file", "refresh", "submit", "close", "help",
+  "files",
+  "next_file",
+  "prev_file",
+  "toggle_reviewed",
+  "next_unreviewed",
+  "prev_unreviewed",
+  "comment",
+  "suggest",
+  "reply",
+  "edit",
+  "delete",
+  "open",
+  "next_thread",
+  "prev_thread",
+  "summary",
+  "findings",
+  "next_finding",
+  "prev_finding",
+  "accept",
+  "dismiss",
+  "toggle_inline",
+  "info",
+  "goto_file",
+  "refresh",
+  "submit",
+  "close",
+  "help",
 }
 
 function M.attach(buf)
@@ -56,15 +240,30 @@ function M.attach(buf)
   for name, spec in pairs(M.actions) do
     local lhs = maps[name]
     if lhs then
-      vim.keymap.set(spec[1], lhs, spec[2], { buffer = buf, silent = true, nowait = true, desc = "mrcritic: " .. spec[3] })
+      vim.keymap.set(
+        spec[1],
+        lhs,
+        spec[2],
+        { buffer = buf, silent = true, nowait = true, desc = "mrcritic: " .. spec[3] }
+      )
     end
   end
 end
 
 -- Global (not buffer-local) keymaps. A mapping that already exists and is not ours is left untouched.
 M.global_actions = {
-  open = { function() require("mrcritic.commands").run({ args = "" }) end, "Open MR review" },
-  reviewed = { function() R().toggle_reviewed() end, "Toggle file reviewed" },
+  open = {
+    function()
+      require("mrcritic.commands").run({ args = "" })
+    end,
+    "Open MR review",
+  },
+  reviewed = {
+    function()
+      R().toggle_reviewed()
+    end,
+    "Toggle file reviewed",
+  },
 }
 
 local applied = {}
@@ -93,7 +292,9 @@ function M.help()
     "Review buffer keymaps",
     "",
     "  " .. R().progress_text(),
-    "  Mark the file reviewed: " .. (maps.toggle_reviewed or ":MRCritic reviewed") .. " here, <C-r> in the files picker",
+    "  Mark the file reviewed: "
+      .. (maps.toggle_reviewed or ":MRCritic reviewed")
+      .. " here, <C-r> in the files picker",
     "",
   }
   for _, name in ipairs(M.order) do
