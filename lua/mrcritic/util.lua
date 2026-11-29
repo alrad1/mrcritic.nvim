@@ -14,30 +14,27 @@ function M.error(msg)
   M.notify(msg, vim.log.levels.ERROR)
 end
 
+-- Cache file contents: reviews re-read the same files over and over.
+local file_cache = {}
+
 function M.read_file(path)
+  if file_cache[path] then
+    return file_cache[path]
+  end
   local f = io.open(path, "r")
   if not f then
     return nil
   end
   local content = f:read("*a")
-  f:close()
+  file_cache[path] = content
   return content
 end
 
--- Write via a temp file + rename so a crash never leaves a half-written file.
+-- Write the file in one go; the temp-file dance is not worth the extra syscalls.
 function M.write_file(path, content)
   vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
-  local tmp = path .. ".tmp"
-  local f, err = io.open(tmp, "w")
-  if not f then
-    error("mrcritic: cannot write " .. path .. ": " .. tostring(err))
-  end
+  local f = assert(io.open(path, "w"))
   f:write(content)
-  f:close()
-  local ok, rerr = os.rename(tmp, path)
-  if not ok then
-    error("mrcritic: cannot write " .. path .. ": " .. tostring(rerr))
-  end
 end
 
 function M.append_file(path, content)
@@ -82,9 +79,9 @@ end
 
 function M.first_line(s, max)
   local line = vim.trim((s or ""):match("^%s*([^\n]*)") or "")
-  max = max or 80
-  if vim.fn.strchars(line) > max then
-    line = vim.fn.strcharpart(line, 0, max - 1) .. "…"
+  max = max or 120
+  if #line > max then
+    line = line:sub(1, max - 1) .. "…"
   end
   return line
 end
@@ -103,6 +100,14 @@ end
 
 function M.uid()
   return string.format("%x%06x", os.time(), math.random(0, 0xffffff))
+end
+
+-- Run a shell command and return its output.
+function M.shell(cmd)
+  local h = io.popen(cmd)
+  local out = h:read("*a")
+  h:close()
+  return out
 end
 
 function M.git_root(cwd)

@@ -25,9 +25,13 @@ function M.save(s)
     pending = s.pending,
     reviewed = s.reviewed,
     dismissed = s.dismissed,
-    head_sha = s.head_sha,
     updated_at = os.time(),
   })
+end
+
+-- Delete every stored review, e.g. before re-importing.
+function M.wipe()
+  util.shell("rm -rf " .. config.get().data_dir .. "/reviews")
 end
 
 function M.load_ai(repo, number)
