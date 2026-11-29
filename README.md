@@ -36,6 +36,10 @@ Rewritten ideas of [pr.nvim](https://github.com/0xKitsune/pr.nvim).
 
 Environment check: `:checkhealth mrcritic`.
 
+Want to poke around first? [PR #2](https://github.com/alrad1/mrcritic.nvim/pull/2) in this repo is a
+permanent demo playground: `cd` into the plugin directory (e.g. `~/.local/share/nvim/lazy/mrcritic.nvim`),
+run `:MRCritic 2` and try the whole workflow — reviews posted there are fair game.
+
 ## Usage
 
 `<leader>mr` works out of the box (`global_keymaps.open`): with no review — the PR list; from another
