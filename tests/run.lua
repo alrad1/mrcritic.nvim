@@ -600,6 +600,97 @@ test("refresh reloads in place preserving user state", function()
   review.session = nil
 end)
 
+test("check_updates picks up comment activity", function()
+  local review = require("mrcritic.review")
+  local util = require("mrcritic.util")
+  local threads = {
+    { id = 1, author = "alice", body = "first", updated_at = "2024-01-01T10:00:00Z" },
+  }
+  local activity = { id = 1, updated_at = "2024-01-01T10:00:00Z", author = "alice" }
+  local threads_calls = 0
+  local provider = {
+    label = "PR",
+    get = function(_, _, cb)
+      cb(nil, { head_sha = "sha", state = "OPEN" })
+    end,
+    thread_activity = function(_, _, cb)
+      cb(nil, activity)
+    end,
+    threads = function(_, _, cb)
+      threads_calls = threads_calls + 1
+      cb(nil, vim.deepcopy(threads))
+    end,
+    viewer = function(_, cb)
+      cb(nil, "me")
+    end,
+  }
+  review.session = {
+    provider = provider,
+    repo = "o/r",
+    number = 1,
+    head_sha = "sha",
+    pr = { state = "OPEN" },
+    files = {},
+    by_path = {},
+    threads = vim.deepcopy(threads),
+    threads_sig = "2024-01-01T10:00:00Z",
+    pending = {},
+    reviewed = {},
+    dismissed = {},
+    findings = {},
+    content = {},
+  }
+  local notes = {}
+  local orig_notify = util.notify
+  util.notify = function(msg)
+    notes[#notes + 1] = msg
+  end
+
+  -- probe timestamp == baseline: nothing happens
+  review.check_updates()
+  eq(threads_calls, 0)
+  eq(#notes, 0)
+
+  -- a new comment by someone else: threads reloaded, reported once with the author
+  activity = { id = 2, updated_at = "2024-01-02T10:00:00Z", author = "alice" }
+  threads[#threads + 1] = { id = 2, author = "alice", body = "reply", updated_at = "2024-01-02T10:00:00Z" }
+  review.check_updates()
+  eq(threads_calls, 1)
+  eq(#notes, 1)
+  assert(notes[1]:find("1 new comment", 1, true), "reports the new comment, got: " .. notes[1])
+  assert(notes[1]:find("@alice", 1, true), "mentions the author")
+  eq(review.session.threads_sig, "2024-01-02T10:00:00Z")
+
+  -- same upstream state: not reported again
+  review.check_updates()
+  eq(threads_calls, 1)
+  eq(#notes, 1)
+
+  -- my own comment (posted from the browser): reloaded for correctness but not reported
+  activity = { id = 3, updated_at = "2024-01-03T10:00:00Z", author = "me" }
+  threads[#threads + 1] = { id = 3, author = "me", body = "mine", updated_at = "2024-01-03T10:00:00Z" }
+  review.check_updates()
+  eq(threads_calls, 2)
+  eq(#notes, 1)
+  eq(#review.session.threads, 3)
+
+  -- an edited comment by someone else
+  activity = { id = 2, updated_at = "2024-01-04T10:00:00Z", author = "alice" }
+  threads[2].updated_at = "2024-01-04T10:00:00Z"
+  review.check_updates()
+  eq(threads_calls, 3)
+  eq(#notes, 2)
+  assert(notes[2]:find("edited", 1, true), "reports the edit, got: " .. notes[2])
+
+  -- provider without the probe: no activity checks, no errors
+  review.session.provider = { label = "PR", get = provider.get }
+  review.check_updates()
+  eq(threads_calls, 3)
+
+  util.notify = orig_notify
+  review.session = nil
+end)
+
 -- every module loads
 for _, m in ipairs({
   "mrcritic",

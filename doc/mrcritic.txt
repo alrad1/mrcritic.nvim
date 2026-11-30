@@ -115,6 +115,10 @@ Buffer-local keymaps inside the review diff view:
 In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
 Every keymap can be remapped or disabled (`false`) in the `keymaps` table.
 
+The background freshness check (see `update_check_interval`) also watches
+comment activity: new or edited review comments upstream reload the threads
+in place with a one-time notification; your own comments don't count as news.
+
 ==============================================================================
 7. CONFIGURATION                                      *mrcritic-configuration*
 

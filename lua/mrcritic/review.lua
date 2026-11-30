@@ -28,6 +28,7 @@ local M = {}
 ---@field view table|nil
 ---@field upstream { head_sha: string|nil, state: string|nil }|nil  -- diverged upstream state, once detected
 ---@field checking_updates boolean|nil
+---@field threads_sig string|nil  -- newest updated_at across loaded threads (comment-activity baseline)
 
 ---@type mrcritic.Session|nil
 M.session = nil
@@ -59,6 +60,23 @@ local MIN_INTERVAL = 30 -- seconds; shorter configured intervals are clamped to 
 
 local update_timer = nil
 
+local function str(x)
+  return type(x) == "string" and x or ""
+end
+
+-- Newest updated_at across the loaded threads. The comment-activity probe compares its timestamp
+-- against this signature: anything newer means a comment was added or edited upstream.
+local function threads_sig(threads)
+  local sig = ""
+  for _, t in ipairs(threads or {}) do
+    local ts = str(t.updated_at) ~= "" and str(t.updated_at) or str(t.created_at)
+    if ts > sig then
+      sig = ts
+    end
+  end
+  return sig
+end
+
 local function stop_update_timer()
   if update_timer then
     update_timer:stop()
@@ -87,54 +105,145 @@ local function start_update_timer()
   )
 end
 
+-- Head/state part of the freshness check. Returns true when an auto-refresh was triggered
+-- (it reloads threads as well, so the comment-activity probe would be redundant work).
+function M.handle_pr_update(s, pr)
+  local head_moved = pr.head_sha ~= nil and pr.head_sha ~= s.head_sha
+  local state_changed = pr.state ~= nil and s.pr.state ~= nil and pr.state ~= s.pr.state
+  if not head_moved and not state_changed then
+    return false
+  end
+  if s.upstream and s.upstream.head_sha == pr.head_sha and s.upstream.state == pr.state then
+    return false -- exactly this upstream state was already reported
+  end
+  s.upstream = { head_sha = pr.head_sha, state = pr.state }
+  if head_moved and pr.state == "OPEN" and require("mrcritic.config").get().auto_refresh then
+    util.notify(label(s) .. " has new commits upstream — reloading…")
+    M.refresh({ auto = true, pr = pr })
+    return true
+  end
+  local how = "reload with :MRCritic refresh"
+  local key = require("mrcritic.config").get().keymaps.refresh
+  if key then
+    how = "press " .. key .. " in the review to reload"
+  end
+  local msg
+  if state_changed and pr.state ~= "OPEN" then
+    msg = string.format("%s was %s upstream", label(s), pr.state:lower())
+  elseif state_changed then
+    msg = string.format("%s was reopened upstream — %s", label(s), how)
+  else
+    msg = string.format("%s has new commits upstream — %s", label(s), how)
+  end
+  util.warn(msg)
+  pcall(function()
+    require("mrcritic.view").update_winbar()
+  end)
+  return false
+end
+
 -- Every call hits the API (overlap-guarded): the timer self-limits by its interval and manual
 -- triggers (`<leader>mr`, reopening the same MR) are deliberate user gestures.
+-- Besides head/state, a lightweight probe watches comment activity: a new or edited comment
+-- upstream resyncs the threads in place and is reported once.
 function M.check_updates()
   local s = M.session
   if not s or s.checking_updates then
     return
   end
   s.checking_updates = true
-  s.provider:get(s.number, function(err, pr)
+  local tasks = {
+    pr = function(done)
+      s.provider:get(s.number, done)
+    end,
+  }
+  if type(s.provider.thread_activity) == "function" then
+    tasks.activity = function(done)
+      s.provider:thread_activity(s.number, done)
+    end
+  end
+  job.parallel(tasks, function(res)
     if M.session ~= s then
       return
     end
     s.checking_updates = false
-    if err or type(pr) ~= "table" then
-      return -- a failed check is not worth noise (offline, rate limit, …)
+    if not res.pr.err and type(res.pr.value) == "table" then
+      if M.handle_pr_update(s, res.pr.value) then
+        return -- auto-refresh in flight: it re-fetches threads anyway
+      end
     end
-    local head_moved = pr.head_sha ~= nil and pr.head_sha ~= s.head_sha
-    local state_changed = pr.state ~= nil and s.pr.state ~= nil and pr.state ~= s.pr.state
-    if not head_moved and not state_changed then
-      return
+    -- a failed check is not worth noise (offline, rate limit, …)
+    local act = res.activity and not res.activity.err and res.activity.value or nil
+    if type(act) == "table" and str(act.updated_at) > (s.threads_sig or "") then
+      M.sync_comments(s)
     end
-    if s.upstream and s.upstream.head_sha == pr.head_sha and s.upstream.state == pr.state then
-      return -- exactly this upstream state was already reported
-    end
-    s.upstream = { head_sha = pr.head_sha, state = pr.state }
-    if head_moved and pr.state == "OPEN" and require("mrcritic.config").get().auto_refresh then
-      util.notify(label(s) .. " has new commits upstream — reloading…")
-      M.refresh({ auto = true, pr = pr })
-      return
-    end
-    local how = "reload with :MRCritic refresh"
-    local key = require("mrcritic.config").get().keymaps.refresh
-    if key then
-      how = "press " .. key .. " in the review to reload"
-    end
-    local msg
-    if state_changed and pr.state ~= "OPEN" then
-      msg = string.format("%s was %s upstream", label(s), pr.state:lower())
-    elseif state_changed then
-      msg = string.format("%s was reopened upstream — %s", label(s), how)
-    else
-      msg = string.format("%s has new commits upstream — %s", label(s), how)
-    end
-    util.warn(msg)
-    pcall(function()
-      require("mrcritic.view").update_winbar()
-    end)
   end)
+end
+
+-- Threads-only resync after the probe reported comment activity. Threads are reloaded in place
+-- (drafts, reviewed marks and the diff itself are untouched) and the change is reported once;
+-- the viewer's own comments don't count as news — posting from the plugin refreshes threads anyway.
+function M.sync_comments(s)
+  if s.reloading_threads then
+    return
+  end
+  s.reloading_threads = true
+  local before = {}
+  for _, t in ipairs(s.threads) do
+    if t.id ~= nil then
+      before[t.id] = str(t.updated_at)
+    end
+  end
+  local function reload(me)
+    s.provider:threads(s.number, function(err, threads)
+      if M.session ~= s then
+        return
+      end
+      s.reloading_threads = false
+      if err or type(threads) ~= "table" then
+        return -- silent: the probe retries on the next tick
+      end
+      s.threads = threads
+      s.threads_sig = threads_sig(threads)
+      require("mrcritic.view").refresh()
+      local new, edited, authors = 0, 0, {}
+      for _, t in ipairs(threads) do
+        local mine = me ~= nil and t.author == me
+        if t.id ~= nil and before[t.id] == nil then
+          if not mine then
+            new = new + 1
+            authors[t.author] = true
+          end
+        elseif t.id ~= nil and before[t.id] ~= str(t.updated_at) then
+          if not mine then
+            edited = edited + 1
+          end
+        end
+      end
+      if new == 0 and edited == 0 then
+        return
+      end
+      local parts = {}
+      if new > 0 then
+        parts[#parts + 1] = string.format("%d new comment%s", new, new > 1 and "s" or "")
+      end
+      if edited > 0 then
+        parts[#parts + 1] = edited == 1 and "a comment was edited" or string.format("%d comments were edited", edited)
+      end
+      local who = vim.tbl_keys(authors)
+      local suffix = #who == 1 and (" · @" .. tostring(who[1])) or ""
+      util.notify(string.format("💬 %s: %s%s", label(s), table.concat(parts, ", "), suffix))
+    end)
+  end
+  if type(s.provider.viewer) == "function" then
+    s.provider:viewer(function(_, me)
+      if M.session == s then
+        reload(me)
+      end
+    end)
+  else
+    reload(nil)
+  end
 end
 
 -- Short persistent note about upstream divergence for winbars, picker titles and the statusline
@@ -224,6 +333,7 @@ function M.open(arg)
           findings = {},
           content = {},
         }
+        s.threads_sig = threads_sig(s.threads)
         M.session = s
         start_update_timer()
 
@@ -338,6 +448,7 @@ function M.refresh(opts)
       s.by_path = prepare_files(s.files)
       if not res.threads.err then
         s.threads = res.threads.value or {}
+        s.threads_sig = threads_sig(s.threads)
       end
       s.content = {}
       s.findings = {}
@@ -414,6 +525,7 @@ function M.reload_threads(cb)
       return
     end
     s.threads = threads
+    s.threads_sig = threads_sig(threads)
     require("mrcritic.view").refresh()
     if cb then
       cb()

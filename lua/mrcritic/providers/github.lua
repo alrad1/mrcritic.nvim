@@ -217,6 +217,24 @@ function P:merge_base(base_sha, head_sha, cb)
   end)
 end
 
+-- The most recently updated review comment — a lightweight probe for the background freshness check:
+-- any new or edited comment moves this timestamp forward. cb(err, nil) when the PR has no comments at all.
+function P:thread_activity(number, cb)
+  local path = string.format("repos/%s/pulls/%d/comments?per_page=1&sort=updated&direction=desc", self.repo, number)
+  job.json(self:api({ path }), { cwd = self.cwd }, function(err, items)
+    if err then
+      cb(err)
+      return
+    end
+    local c = type(items) == "table" and items[1] or nil
+    if type(c) ~= "table" then
+      cb(nil, nil)
+      return
+    end
+    cb(nil, { id = c.id, updated_at = c.updated_at, author = login(c.user) })
+  end)
+end
+
 function P:files(number, cb)
   paginate(self, string.format("repos/%s/pulls/%d/files?per_page=100", self.repo, number), function(err, items)
     if err then
@@ -273,6 +291,7 @@ local function normalize_comment(c)
     body = c.body or "",
     author = login(c.user) or "?",
     created_at = c.created_at,
+    updated_at = c.updated_at,
     in_reply_to = c.in_reply_to_id,
     outdated = c.line == nil,
     diff_hunk = c.diff_hunk,
