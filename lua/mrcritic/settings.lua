@@ -85,7 +85,7 @@ local function settings_path()
 end
 
 local AI_KEYS = { "enabled", "agent", "auto_summary", "auto_review", "summary_language", "comment_language" }
-local GENERAL_KEYS = { "diff_mode", "inline_comments", "advance_on_reviewed" }
+local GENERAL_KEYS = { "diff_mode", "inline_comments", "advance_on_reviewed", "auto_refresh" }
 
 -- Apply data_dir/settings.json on top of the merged config. Called once from setup().
 function M.apply_saved()
@@ -504,6 +504,16 @@ function M.rows()
   local function onoff(v)
     return v and "on" or "off"
   end
+  rows[#rows + 1] = {
+    key = "auto_refresh",
+    label = "Auto-refresh",
+    value = onoff(config.get().auto_refresh),
+    action = function(redraw)
+      local cfg = config.get()
+      cfg.auto_refresh = not cfg.auto_refresh
+      redraw()
+    end,
+  }
   rows[#rows + 1] = {
     key = "enabled",
     label = "AI enabled",

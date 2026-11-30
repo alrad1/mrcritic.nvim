@@ -56,6 +56,7 @@ M.defaults = {
     next_unreviewed = "]u",
     prev_unreviewed = "[u",
     files = "f",
+    back = "-", -- back to the MR list (the session stays open in the background)
     next_file = "]f",
     prev_file = "[f",
     next_thread = "]t",
