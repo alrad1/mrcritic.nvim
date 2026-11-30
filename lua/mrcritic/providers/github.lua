@@ -88,6 +88,37 @@ local function login(u)
   return type(u) == "table" and (u.login or u.name) or nil
 end
 
+-- JSON nulls decode to vim.NIL (userdata); indexing it would error, so nested payloads
+-- are unwrapped through this guard.
+local function obj(x)
+  return type(x) == "table" and x or {}
+end
+
+-- GraphQL over `gh api graphql`. gh exits 0 even when the response carries an `errors` array,
+-- so the payload itself is checked, not just the process status.
+local function graphql(prov, query, vars, cb)
+  local cmd = prov:api({ "graphql", "-f", "query=" .. query })
+  for k, v in pairs(vars or {}) do
+    vim.list_extend(cmd, { type(v) == "number" and "-F" or "-f", k .. "=" .. tostring(v) })
+  end
+  job.json(cmd, { cwd = prov.cwd }, function(err, data)
+    if err then
+      cb(err)
+      return
+    end
+    local errs = obj(data).errors
+    if type(errs) == "table" and type(errs[1]) == "table" then
+      cb(tostring(obj(errs[1]).message or "GraphQL error"))
+      return
+    end
+    if type(obj(data).data) ~= "table" then
+      cb("empty GraphQL response")
+      return
+    end
+    cb(nil, data.data)
+  end)
+end
+
 local function paginate(self, path, cb)
   job.json(self:api({ "--paginate", "--slurp", path }), { cwd = self.cwd }, function(err, pages)
     if err then
@@ -273,6 +304,7 @@ local function normalize_comment(c)
     body = c.body or "",
     author = login(c.user) or "?",
     created_at = c.created_at,
+    updated_at = c.updated_at,
     in_reply_to = c.in_reply_to_id,
     outdated = c.line == nil,
     diff_hunk = c.diff_hunk,
@@ -280,17 +312,101 @@ local function normalize_comment(c)
   }
 end
 
-function P:threads(number, cb)
-  paginate(self, string.format("repos/%s/pulls/%d/comments?per_page=100", self.repo, number), function(err, items)
+-- GraphQL reviewThreads payload -> { [databaseId of the thread's first comment] = { thread_id, is_resolved } }.
+-- The first comment's databaseId is the id the REST API gives the thread's root comment.
+function M._parse_thread_states(data)
+  local out = {}
+  local threads = obj(obj(obj(data).repository).pullRequest).reviewThreads
+  for _, n in ipairs(obj(obj(threads).nodes)) do
+    local first = obj(obj(obj(n.comments).nodes)[1])
+    if type(first.databaseId) == "number" and type(n.id) == "string" then
+      out[first.databaseId] = { thread_id = n.id, is_resolved = n.isResolved == true }
+    end
+  end
+  return out
+end
+
+local THREADS_QUERY = [[query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) {
+        nodes { id isResolved comments(first: 1) { nodes { databaseId } } }
+      }
+    }
+  }
+}]]
+
+-- Resolution state of review threads (GraphQL — REST has no concept of it).
+-- Capped at the first 100 threads of a PR.
+function P:thread_states(number, cb)
+  local owner, name = self.repo:match("^([^/]+)/(.+)$")
+  graphql(self, THREADS_QUERY, { owner = owner, name = name, number = number }, function(err, data)
     if err then
       cb(err)
       return
     end
+    cb(nil, M._parse_thread_states(data))
+  end)
+end
+
+function P:threads(number, cb)
+  job.parallel({
+    comments = function(done)
+      paginate(self, string.format("repos/%s/pulls/%d/comments?per_page=100", self.repo, number), done)
+    end,
+    states = function(done)
+      self:thread_states(number, done)
+    end,
+  }, function(res)
+    if res.comments.err then
+      cb(res.comments.err)
+      return
+    end
+    -- resolution info is best-effort: without it threads still load, they just can't be resolved in-place
+    local states = type(res.states.value) == "table" and not res.states.err and res.states.value or {}
     local out = {}
-    for _, c in ipairs(items) do
-      out[#out + 1] = normalize_comment(c)
+    for _, c in ipairs(res.comments.value or {}) do
+      local n = normalize_comment(c)
+      local st = states[c.id]
+      if st then
+        n.thread_id = st.thread_id
+        n.is_resolved = st.is_resolved
+      end
+      out[#out + 1] = n
     end
     cb(nil, out)
+  end)
+end
+
+-- The most recently updated review comment — a lightweight probe for the background freshness check:
+-- any new or edited comment moves this timestamp forward. cb(err, nil) when the PR has no comments at all.
+function P:thread_activity(number, cb)
+  local path = string.format("repos/%s/pulls/%d/comments?per_page=1&sort=updated&direction=desc", self.repo, number)
+  job.json(self:api({ path }), { cwd = self.cwd }, function(err, items)
+    if err then
+      cb(err)
+      return
+    end
+    local c = type(items) == "table" and items[1] or nil
+    if type(c) ~= "table" then
+      cb(nil, nil)
+      return
+    end
+    cb(nil, { id = c.id, updated_at = c.updated_at, author = login(c.user) })
+  end)
+end
+
+---@param thread_id string GraphQL node id of the review thread
+---@param cb fun(err: string|nil, is_resolved: boolean|nil)
+function P:set_thread_resolved(thread_id, resolved, cb)
+  local field = resolved and "resolveReviewThread" or "unresolveReviewThread"
+  local mutation = string.format("mutation($id: ID!) { %s(input: {threadId: $id}) { thread { isResolved } } }", field)
+  graphql(self, mutation, { id = thread_id }, function(err, data)
+    if err then
+      cb(err)
+      return
+    end
+    cb(nil, obj(obj(data[field]).thread).isResolved == true)
   end)
 end
 

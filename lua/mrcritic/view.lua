@@ -662,8 +662,15 @@ local function render_marks_unified(s)
       mark(
         bl,
         "💬",
-        "DiagnosticInfo",
-        string.format("@%s%s%s: %s", t.author, suffix, side_note, util.first_line(t.body, 70))
+        t.is_resolved and "Comment" or "DiagnosticInfo",
+        string.format(
+          "%s@%s%s%s: %s",
+          t.is_resolved and "✓ " or "",
+          t.author,
+          suffix,
+          side_note,
+          util.first_line(t.body, 70)
+        )
       )
     end
   end
@@ -780,8 +787,8 @@ function M.render_marks()
           mark(
             t.line,
             "💬",
-            "DiagnosticInfo",
-            string.format("@%s%s: %s", t.author, suffix, util.first_line(t.body, 70))
+            t.is_resolved and "Comment" or "DiagnosticInfo",
+            string.format("%s@%s%s: %s", t.is_resolved and "✓ " or "", t.author, suffix, util.first_line(t.body, 70))
           )
         end
       end

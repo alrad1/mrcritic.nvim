@@ -96,6 +96,7 @@ Buffer-local keymaps inside the review diff view:
 
     c / s       comment / suggestion (visual mode — range)
     r           reply to the thread on the line (posted immediately)
+    gr          resolve / unresolve the thread on the line
     e / x       edit / delete a draft or AI recommendation on the line
     <CR>        everything on the line: threads, drafts, AI
     a / X       same, restricted to AI recommendations
@@ -114,6 +115,13 @@ Buffer-local keymaps inside the review diff view:
 
 In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
 Every keymap can be remapped or disabled (`false`) in the `keymaps` table.
+
+Resolved threads stay visible but dimmed, with a `✓` marker inline and a
+`[resolved]` prefix in the threads picker (`<C-z>` toggles resolution there).
+
+The background freshness check (see `update_check_interval`) also watches
+comment activity: new or edited review comments upstream reload the threads
+in place with a one-time notification; your own comments don't count as news.
 
 ==============================================================================
 7. CONFIGURATION                                      *mrcritic-configuration*

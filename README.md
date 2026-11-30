@@ -59,6 +59,7 @@ Comments are only accepted on lines inside diff hunks — the plugin warns you e
 |---|---|
 | `c` / `s` | comment / suggestion (visual — range) |
 | `r` | reply to the thread on the line (posted immediately) |
+| `gr` | resolve / unresolve the thread on the line |
 | `e` / `x` | edit / delete a draft or AI recommendation on the line |
 | `<CR>` | everything on the line: threads, drafts, AI |
 | `a` / `X` | same, restricted to AI recommendations |
@@ -99,11 +100,23 @@ For statuslines: `require("mrcritic").status()` → `PR #42 · ✓3/10 · 2 ✎ 
 Progress is shown in the winbar, the file picker (`<C-u>` — unreviewed only) and the statusline.
 `advance_on_reviewed = true` — open the next unreviewed file right after `R`.
 
-## New commits in an open PR
+## New commits and comments in an open PR
 
 A background check runs every `update_check_interval` seconds (60 by default, `0` — off) plus on every
 `<leader>mr`. New commits, a merge or a close — a one-time warning and a sticky note
 `↑ new commits upstream` / `✔ merged` in the winbar, statusline and picker title.
+
+The same check watches comment activity: when someone posts or edits a review comment upstream,
+threads are reloaded in place (drafts and the diff are untouched) with a one-time notification
+`💬 PR #42: 2 new comments · @alice`. Your own comments don't count as news — posting a reply
+or a review from the plugin refreshes the threads anyway.
+
+## Resolving threads
+
+`gr` on a thread's line toggles its resolved state upstream (a picker if several threads share the
+line); `<C-z>` does the same in the `:MRCritic threads` picker, and `z` in the line popup (`<CR>`).
+Resolved threads stay visible but dimmed, with a `✓` marker and a `[resolved]` prefix in the picker.
+Resolution is per-thread server-side state — no local bookkeeping to get out of sync.
 
 `U` / `:MRCritic refresh` — reload **in place**: the file is re-rendered at the new head keeping the
 cursor position, drafts and reviewed marks survive, AI is recomputed for the new head.
@@ -178,4 +191,5 @@ nvim --headless -u NONE -l tests/run.lua
 
 ## Plans
 
-GitLab (`glab api`, interface stub in `providers/gitlab.lua`), "what changed since my last review".
+GitLab (`glab api`, interface stub in `providers/gitlab.lua`), "what changed since my last review"
+(interdiff). The full ranked list with design notes lives in [ROADMAP.md](ROADMAP.md).

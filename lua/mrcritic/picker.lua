@@ -359,8 +359,9 @@ function M.threads()
     format = function(t)
       local replies = #R().thread_chain(t) - 1
       return string.format(
-        "%s%s:%s @%s%s: %s",
+        "%s%s%s:%s @%s%s: %s",
         t.outdated and "[outdated] " or "",
+        t.is_resolved and "[resolved] " or "",
         t.path,
         tostring(t.line or t.original_line or "?"),
         t.author,
@@ -395,6 +396,12 @@ function M.threads()
         fn = function(t, ctx)
           ctx.close()
           require("mrcritic.comments").reply_to(t)
+        end,
+      },
+      ["<C-z>"] = {
+        desc = "resolve/unresolve",
+        fn = function(t, ctx)
+          require("mrcritic.comments").set_resolved(t, not t.is_resolved, ctx.refresh)
         end,
       },
     },
