@@ -3,7 +3,8 @@
 --   P:list, P:get, P:merge_base, P:files, P:file_content, P:threads, P:reply,
 --   P:submit_review, P:viewer, P:my_review_comments, P:web_url
 --   optional: P:thread_activity(number, cb) — lightweight probe for the background
---             comment-activity check
+--             comment-activity check; P:set_thread_resolved(thread_id, resolved, cb) —
+--             resolve/unresolve threads (without them threads just can't be resolved in-place)
 -- Likely implementation: `glab api projects/:id/merge_requests/...` (diff_refs give base/head/start sha).
 local M = { name = "gitlab", label = "MR" }
 

@@ -35,6 +35,13 @@ M.actions = {
     end,
     "Reply to thread on line",
   },
+  resolve = {
+    "n",
+    function()
+      C().toggle_resolve()
+    end,
+    "Resolve / unresolve thread on line",
+  },
   edit = {
     "n",
     function()
@@ -223,6 +230,7 @@ M.order = {
   "comment",
   "suggest",
   "reply",
+  "resolve",
   "edit",
   "delete",
   "open",

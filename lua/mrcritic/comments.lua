@@ -232,6 +232,51 @@ function M.reply()
   end
 end
 
+-- Resolve/unresolve a thread upstream; the state is updated in place from the mutation result.
+---@param cb? fun() called after a successful toggle (e.g. to refresh a picker)
+function M.set_resolved(t, resolved, cb)
+  local s = R().session
+  if not s then
+    return
+  end
+  if type(s.provider.set_thread_resolved) ~= "function" then
+    util.warn("Resolving threads is not supported by this provider")
+    return
+  end
+  if not t.thread_id then
+    util.warn("Cannot resolve: the thread id is unknown (thread states failed to load)")
+    return
+  end
+  s.provider:set_thread_resolved(t.thread_id, resolved, function(err, server)
+    if err then
+      util.error((resolved and "Resolve" or "Unresolve") .. " failed: " .. err)
+      return
+    end
+    t.is_resolved = type(server) == "boolean" and server or resolved
+    V().refresh()
+    util.notify(t.is_resolved and "Thread resolved ✓" or "Thread unresolved")
+    if cb then
+      cb()
+    end
+  end)
+end
+
+-- `gr`: toggle the resolved state of the thread on the cursor line.
+function M.toggle_resolve()
+  local info, _, items = here()
+  if not info then
+    return
+  end
+  local found = pick_one(items.threads, "Resolve / unresolve thread", function(t)
+    return (t.is_resolved and "✓ " or "") .. "@" .. t.author .. ": " .. util.first_line(t.body)
+  end, function(t)
+    M.set_resolved(t, not t.is_resolved)
+  end)
+  if not found then
+    util.notify("No thread on this line")
+  end
+end
+
 function M.accept(finding)
   local s = R().session
   if not s then
@@ -317,7 +362,8 @@ function M.show()
   end
   for _, t in ipairs(items.threads) do
     for _, c in ipairs(R().thread_chain(t)) do
-      lines[#lines + 1] = string.format("**💬 @%s** · %s", c.author, (c.created_at or ""):sub(1, 10))
+      local resolved = c.id == t.id and t.is_resolved and " · ✓ resolved" or ""
+      lines[#lines + 1] = string.format("**💬 @%s** · %s%s", c.author, (c.created_at or ""):sub(1, 10), resolved)
       add_body(c.body)
     end
     lines[#lines + 1] = "---"
@@ -350,11 +396,12 @@ function M.show()
   end
   ui.markdown(string.format("%s:%d", info.path, line), lines, {
     r = after(M.reply),
+    z = after(M.toggle_resolve),
     e = after(M.edit),
     x = after(M.delete),
     a = after(M.accept_here),
     X = after(M.dismiss_here),
-  }, "r reply · e edit (AI → your draft) · x delete · q close")
+  }, "r reply · z resolve/unresolve · e edit (AI → your draft) · x delete · q close")
 end
 
 return M
