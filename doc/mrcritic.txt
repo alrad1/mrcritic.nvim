@@ -111,6 +111,7 @@ Buffer-local keymaps inside the review diff view:
     gs / gF     AI summary / findings picker
     p / gd      PR description / open working-tree file in a new tab
     U           reload the review at the upstream head
+    -           back to the PR list (the review stays open)
     S / Q / g?  submit / close review / help
 
 In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
@@ -136,6 +137,7 @@ See |mrcritic-installation| for the lazy.nvim spec. Notable options
       advance_on_reviewed = false,
       update_check_interval = 60, -- seconds; 0 disables background checks
       auto_refresh = false,       -- reload in place when new commits arrive
+                                  -- (also toggleable in :MRCritic settings)
       global_keymaps = {
         open = "<leader>mr",
         reviewed = false,

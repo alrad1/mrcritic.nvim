@@ -102,6 +102,7 @@ test("config merge replaces lists, keeps maps", function()
   eq(m.ai.agents.codex.cmd[1], "codex")
   eq(m.keymaps.files, false)
   eq(m.keymaps.comment, "c")
+  eq(m.keymaps.back, "-")
   eq(c._merge(c.defaults, { ai = {} }).ai.agent, "claude")
 end)
 
@@ -306,6 +307,7 @@ test("settings rows reflect the active agent", function()
     keys[r.key or ""] = true
   end
   assert(keys.provider and keys.model and keys.thinking, "pi rows have provider/model/thinking")
+  assert(keys.auto_refresh, "rows expose auto_refresh")
   ai.agent = "claude"
   rows = st.rows()
   keys = {}
@@ -323,19 +325,23 @@ test("settings save / apply_saved roundtrip", function()
   local spec = ai.agents.pi
   st.set_flag(spec.cmd, "--model", "swe-2-flash")
   ai.summary_language = "Kazakh"
+  cfg.get().auto_refresh = true
   assert(st.save() ~= false)
   -- clobber the live config, then apply the snapshot
   cfg.setup({ data_dir = tmp })
   assert(cfg.get().ai.agent == "claude", "setup resets the agent")
+  assert(cfg.get().auto_refresh == false, "setup resets auto_refresh")
   assert(st.apply_saved(), "snapshot applies")
   ai = cfg.get().ai
   eq(ai.agent, "pi")
   eq(ai.summary_language, "Kazakh")
+  eq(cfg.get().auto_refresh, true)
   eq(st.get_flag(ai.agents.pi.cmd, "--model"), "swe-2-flash")
   -- reset drops the snapshot and reverts to setup() opts
   st.reset()
   ai = cfg.get().ai
   eq(ai.agent, "claude")
+  eq(cfg.get().auto_refresh, false)
   eq(st.get_flag(ai.agents.pi.cmd, "--model"), "swe-2.1")
   assert(not st.has_saved())
 end)

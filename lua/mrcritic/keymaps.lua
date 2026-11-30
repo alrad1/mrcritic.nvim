@@ -105,6 +105,13 @@ M.actions = {
     end,
     "Changed files",
   },
+  back = {
+    "n",
+    function()
+      require("mrcritic.picker").mrs()
+    end,
+    "Back to the MR list",
+  },
   next_file = {
     "n",
     function()
@@ -214,6 +221,7 @@ M.actions = {
 
 M.order = {
   "files",
+  "back",
   "next_file",
   "prev_file",
   "toggle_reviewed",

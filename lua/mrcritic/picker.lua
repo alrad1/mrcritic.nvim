@@ -168,13 +168,7 @@ end
 
 function M.mrs(opts)
   opts = opts or {}
-  local cwd = vim.fn.getcwd()
-  local root = util.git_root(cwd) or cwd
-  require("mrcritic.providers").resolve(root, nil, function(err, prov)
-    if err then
-      util.error(err)
-      return
-    end
+  local function open_list(prov)
     local cfg = config.get().pr_list
     util.notify("Loading " .. (prov.label or "MR") .. "s…")
     require("mrcritic.job").parallel({
@@ -208,9 +202,12 @@ function M.mrs(opts)
           return prs
         end,
         format = function(pr)
+          local cur = R().session
+          local open = cur and cur.number == pr.number and cur.repo == prov.repo
           return string.format(
-            "%s #%-5d %s %s%s  @%s",
+            "%s%s #%-5d %s %s%s  @%s",
             pr.requested_me and "★" or " ",
+            open and "▸" or " ",
             pr.number,
             decision_icon(pr.decision),
             pr.draft and "[draft] " or "",
@@ -247,6 +244,21 @@ function M.mrs(opts)
         end,
       })
     end)
+  end
+  -- an open review pins the list to its own repository (it may differ from the cwd cross-repo)
+  local s = R().session
+  if s and s.provider then
+    open_list(s.provider)
+    return
+  end
+  local cwd = vim.fn.getcwd()
+  local root = util.git_root(cwd) or cwd
+  require("mrcritic.providers").resolve(root, nil, function(err, prov)
+    if err then
+      util.error(err)
+      return
+    end
+    open_list(prov)
   end)
 end
 
