@@ -103,11 +103,16 @@ For statuslines: `require("mrcritic").status()` → `PR #42 · ✓3/10 · 2 ✎ 
 Progress is shown in the winbar, the file picker (`<C-u>` — unreviewed only) and the statusline.
 `advance_on_reviewed = true` — open the next unreviewed file right after `R`.
 
-## New commits in an open PR
+## New commits and comments in an open PR
 
 A background check runs every `update_check_interval` seconds (60 by default, `0` — off) plus on every
 `<leader>mr`. New commits, a merge or a close — a one-time warning and a sticky note
 `↑ new commits upstream` / `✔ merged` in the winbar, statusline and picker title.
+
+The same check watches comment activity: when someone posts or edits a review comment upstream,
+threads are reloaded in place (drafts and the diff are untouched) with a one-time notification
+`💬 PR #42: 2 new comments · @alice`. Your own comments don't count as news — posting a reply
+or a review from the plugin refreshes the threads anyway.
 
 `U` / `:MRCritic refresh` — reload **in place**: the file is re-rendered at the new head keeping the
 cursor position, drafts and reviewed marks survive, AI is recomputed for the new head.
@@ -183,4 +188,5 @@ nvim --headless -u NONE -l tests/run.lua
 
 ## Plans
 
-GitLab (`glab api`, interface stub in `providers/gitlab.lua`), "what changed since my last review".
+GitLab (`glab api`, interface stub in `providers/gitlab.lua`), "what changed since my last review"
+(interdiff). The full ranked list with design notes lives in [ROADMAP.md](ROADMAP.md).
