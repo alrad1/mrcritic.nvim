@@ -47,6 +47,7 @@ M.defaults = {
     comment = "c", -- add comment (normal / visual for a range)
     suggest = "s", -- add ```suggestion``` (normal / visual)
     reply = "r", -- reply to a thread on the line
+    resolve = "gr", -- resolve / unresolve the thread on the line
     edit = "e", -- edit a draft or an AI recommendation on the line (an AI one becomes your draft)
     delete = "x", -- delete a draft or an AI recommendation on the line
     open = "<CR>", -- show everything attached to the line (threads, pending, AI)

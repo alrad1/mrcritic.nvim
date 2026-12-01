@@ -404,6 +404,61 @@ test("style examples", function()
   eq(mem.style_examples("o/b", 1), { "Вынеси это в отдельную функцию" })
 end)
 
+test("parse graphql thread states", function()
+  local gh = require("mrcritic.providers.github")
+  local data = {
+    repository = {
+      pullRequest = {
+        reviewThreads = {
+          nodes = {
+            { id = "PRRT_1", isResolved = true, comments = { nodes = { { databaseId = 100 } } } },
+            { id = "PRRT_2", isResolved = false, comments = { nodes = { { databaseId = 200 } } } },
+            { id = "PRRT_3", isResolved = false, comments = { nodes = {} } }, -- empty: skipped
+          },
+        },
+      },
+    },
+  }
+  local out = gh._parse_thread_states(data)
+  eq(out[100], { thread_id = "PRRT_1", is_resolved = true })
+  eq(out[200], { thread_id = "PRRT_2", is_resolved = false })
+  assert(out[300] == nil, "no phantom entries")
+  -- nulls and missing pieces don't error
+  eq(gh._parse_thread_states({}), {})
+  eq(gh._parse_thread_states(nil), {})
+  eq(gh._parse_thread_states({ repository = vim.NIL }), {})
+  eq(gh._parse_thread_states({ repository = { pullRequest = vim.NIL } }), {})
+end)
+
+test("set_resolved toggles the thread state upstream", function()
+  local review = require("mrcritic.review")
+  local comments = require("mrcritic.comments")
+  local calls = {}
+  local provider = {
+    label = "PR",
+    set_thread_resolved = function(_, thread_id, resolved, cb)
+      calls[#calls + 1] = { thread_id = thread_id, resolved = resolved }
+      cb(nil, resolved)
+    end,
+  }
+  review.session = { provider = provider }
+  local t = { id = 1, thread_id = "PRRT_x", is_resolved = false, author = "alice", body = "b" }
+  comments.set_resolved(t, true)
+  eq(calls[1], { thread_id = "PRRT_x", resolved = true })
+  eq(t.is_resolved, true)
+  comments.set_resolved(t, false)
+  eq(calls[2].resolved, false)
+  eq(t.is_resolved, false)
+  -- a thread without a graphql id never hits the provider
+  comments.set_resolved({ id = 2, author = "a", body = "b" }, true)
+  eq(#calls, 2)
+  -- a provider without support: same
+  review.session = { provider = { label = "PR" } }
+  comments.set_resolved(t, true)
+  eq(#calls, 2)
+  review.session = nil
+end)
+
 test("check_updates detects upstream changes exactly once", function()
   local review = require("mrcritic.review")
   local util = require("mrcritic.util")
