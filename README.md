@@ -43,7 +43,10 @@ run `:MRCritic 2` and try the whole workflow — reviews posted there are fair g
 ## Usage
 
 `<leader>mr` works out of the box (`global_keymaps.open`): with no review — the PR list; from another
-tab — jump back to the review tab; it also checks for new upstream commits along the way.
+tab — jump back to the review tab; pressed inside the review tab — the PR list again. It also checks
+for new upstream commits along the way. Inside a review `-` goes back to the PR list at any time —
+the session stays open in the background; picking another PR replaces it (drafts and progress are
+kept per PR, so nothing is lost).
 
 1. `:MRCritic` — open PR list (★ — your review is requested), description preview.
 2. Selecting one → file picker (`●` reviewed, `💬` threads, `✎` drafts, `⚑` AI) with patch preview.
@@ -71,6 +74,7 @@ Comments are only accepted on lines inside diff hunks — the plugin warns you e
 | `gs` / `gF` | AI summary / findings picker (`<C-a>` accept, `<C-x>` dismiss) |
 | `p` / `gd` | PR description / open working-tree file in a new tab |
 | `U` | reload the review at the upstream head (new commits) |
+| `-` | back to the PR list (the review stays open) |
 | `S` / `Q` / `g?` | submit / close review / help |
 
 In the comment editor: `<C-s>` or `:w` — save, `q` / `<C-c>` — cancel.
@@ -108,7 +112,8 @@ A background check runs every `update_check_interval` seconds (60 by default, `0
 `U` / `:MRCritic refresh` — reload **in place**: the file is re-rendered at the new head keeping the
 cursor position, drafts and reviewed marks survive, AI is recomputed for the new head.
 `auto_refresh = true` — reload automatically when new commits arrive, without distracting you
-(but note: every reload is a new AI agent run).
+(but note: every reload is a new AI agent run). Toggleable live in `:MRCritic settings`
+(the Auto-refresh row, `s` to keep it as a startup default).
 
 ## AI: summary and pre-review
 
