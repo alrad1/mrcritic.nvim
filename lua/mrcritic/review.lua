@@ -45,6 +45,10 @@ local function prepare_files(files)
 end
 
 local function label(s)
+  -- local reviews have no meaningful number; the target (worktree / branch) says more
+  if s and s.provider and s.provider.name == "local" and s.pr and s.pr.head then
+    return "local · " .. s.pr.head
+  end
   return (s and s.provider.label or "MR") .. " #" .. (s and s.number or "?")
 end
 M.label = label
@@ -118,7 +122,9 @@ function M.handle_pr_update(s, pr)
   end
   s.upstream = { head_sha = pr.head_sha, state = pr.state }
   if head_moved and pr.state == "OPEN" and require("mrcritic.config").get().auto_refresh then
-    util.notify(label(s) .. " has new commits upstream — reloading…")
+    local what = s.provider.name == "local" and "changed — reloading…"
+      or "has new commits upstream — reloading…"
+    util.notify(label(s) .. " " .. what)
     M.refresh({ auto = true, pr = pr })
     return true
   end
@@ -133,7 +139,13 @@ function M.handle_pr_update(s, pr)
   elseif state_changed then
     msg = string.format("%s was reopened upstream — %s", label(s), how)
   else
-    msg = string.format("%s has new commits upstream — %s", label(s), how)
+    -- local reviews watch the working tree / the local branch, not a remote
+    if s.provider.name == "local" then
+      local what = s.number == 1 and "the working tree changed" or "the branch moved"
+      msg = string.format("%s: %s — %s", label(s), what, how)
+    else
+      msg = string.format("%s has new commits upstream — %s", label(s), how)
+    end
   end
   util.warn(msg)
   pcall(function()
@@ -258,6 +270,9 @@ function M.upstream_note()
     return (up.state == "MERGED" and "✔" or "✗") .. " " .. up.state:lower() .. " upstream"
   end
   if up.head_sha ~= s.head_sha then
+    if s.provider.name == "local" then
+      return s.number == 1 and "↑ worktree changed" or "↑ branch moved"
+    end
     return "↑ new commits upstream"
   end
   return ""
@@ -273,7 +288,13 @@ function M.open(arg)
     return
   end
   local cur = M.session
-  if cur and cur.number == ref.number and (not ref.repo or ref.repo == cur.repo) then
+  -- the provider must match too: a hosted PR and a local review target can share a number
+  if
+    cur
+    and cur.number == ref.number
+    and (not ref.repo or ref.repo == cur.repo)
+    and (not ref.provider or not cur.provider.name or ref.provider == cur.provider.name)
+  then
     M.check_updates()
     require("mrcritic.picker").files()
     return

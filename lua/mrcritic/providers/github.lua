@@ -46,7 +46,7 @@ function M.parse_ref(s)
 end
 
 function M.new(ctx)
-  return setmetatable({ repo = ctx.repo, host = ctx.host or "github.com", cwd = ctx.cwd }, P)
+  return setmetatable({ name = "github", repo = ctx.repo, host = ctx.host or "github.com", cwd = ctx.cwd }, P)
 end
 
 function M.detect(cwd, cb)

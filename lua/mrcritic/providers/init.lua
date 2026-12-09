@@ -24,7 +24,8 @@ end
 ---@param ref? { repo?: string, host?: string }
 ---@param cb fun(err: string|nil, provider: table|nil)
 function M.resolve(cwd, ref, cb)
-  local mod = M.get(name_for(cwd, ref and ref.host))
+  -- an explicit provider in the ref (e.g. "local") wins over config/auto-detection
+  local mod = M.get((ref and ref.provider) or name_for(cwd, ref and ref.host))
   if ref and ref.repo then
     local ok, inst = pcall(mod.new, { repo = ref.repo, host = ref.host, cwd = cwd })
     if not ok then

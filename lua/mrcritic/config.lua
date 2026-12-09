@@ -7,7 +7,7 @@ local M = {}
 ---@field env? table<string,string>
 
 M.defaults = {
-  -- "auto" | "github" | "gitlab" (gitlab is planned)
+  -- "auto" | "github" | "gitlab" (gitlab is planned) | "local" (no hosting, offline review)
   provider = "auto",
 
   pr_list = {

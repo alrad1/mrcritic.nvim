@@ -3,10 +3,15 @@
 [![test](https://github.com/alrad1/mrcritic.nvim/actions/workflows/test.yml/badge.svg)](https://github.com/alrad1/mrcritic.nvim/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Review GitHub pull requests in Neovim: merge-base ↔ head diffs over full files, comments and
-suggestions submitted as one atomic review, per-file progress tracking — plus a local AI agent
-(Claude Code, Codex, pi, any CLI) that learns from your past reviews and pre-checks new PRs
-for the things you usually flag.
+Review GitHub pull requests — or **local, uncommitted changes** — in Neovim: merge-base ↔ head
+diffs over full files, comments and suggestions submitted as one atomic review, per-file progress
+tracking — plus a local AI agent (Claude Code, Codex, pi, any CLI) that learns from your past
+reviews and pre-checks new PRs for the things you usually flag.
+
+The local mode is built for reviewing LLM output: your agent writes code into the working tree,
+you review it with the exact same mechanics as a GitHub PR, and `S` copies structured feedback
+to the clipboard — paste it back to the agent and re-review its fixes round after round,
+without pushing anything anywhere.
 
 ![demo](assets/demo.gif)
 
@@ -48,7 +53,9 @@ for new upstream commits along the way. Inside a review `-` goes back to the PR 
 the session stays open in the background; picking another PR replaces it (drafts and progress are
 kept per PR, so nothing is lost).
 
-1. `:MRCritic` — open PR list (★ — your review is requested), description preview.
+1. `:MRCritic` — open the review list with **provider tabs** in the title (`github`/`gitlab`/`local`,
+   depending on the repo's remote, plus `local` always). `<Tab>`/`<S-Tab>` switch tabs in place,
+   the choice sticks for the session. ★ marks PRs where your review is requested.
 2. Selecting one → file picker (`●` reviewed, `💬` threads, `✎` drafts, `⚑` AI) with patch preview.
 3. A file opens in a tab: BASE on the left, HEAD on the right (or unified — see `diff_mode`).
 4. Comments accumulate locally (`✎`) and survive restarts.
@@ -87,6 +94,7 @@ Every keymap can be remapped or disabled (`false`) in `keymaps`.
 :MRCritic                         PR list
 :MRCritic list <search>           list with search (gh search syntax)
 :MRCritic 123 | owner/repo#123 | <url>
+:MRCritic local [worktree|branch|list]   review uncommitted/branch changes (no pushing)
 :MRCritic files | threads | pending | findings | summary | info | progress | reviewed
 :MRCritic submit [comment|approve|request_changes]
 :MRCritic refresh | close | help
@@ -96,6 +104,32 @@ Every keymap can be remapped or disabled (`false`) in `keymaps`.
 ```
 
 For statuslines: `require("mrcritic").status()` → `PR #42 · ✓3/10 · 2 ✎ · 4 ⚑ · AI: review 12s`.
+
+## Local reviews: the LLM feedback loop
+
+`:MRCritic local` opens a review of what exists nowhere but your working directory — no push,
+no MR, no hosting (also reachable as the `local` tab of the plain `:MRCritic` list). Two targets:
+
+- **worktree** — HEAD vs a snapshot of the working tree (`git add -A` semantics: untracked files
+  included, gitignored excluded). This is the mode for reviewing what a coding agent is writing
+  *right now*. With a dirty worktree it's what `:MRCritic local` picks automatically.
+- **branch** — merge-base(base, HEAD) vs HEAD, i.e. what the MR will look like
+  (`:MRCritic local branch`; auto-picked when the worktree is clean).
+
+Everything works the same as in a hosted review — the diff view, drafts, `R` progress, the AI
+pre-review, watched updates (a cheap local poll notices worktree edits and offers `U` to reload).
+Two things differ:
+
+1. **`S` doesn't POST anything.** Submitting renders the review as feedback for the code author
+   — an LLM agent — and copies it to the clipboard (a copy is kept in `…/mrcritic/exports/`).
+   Paste it into your agent, let it fix the code, re-review. Every export is self-contained:
+   open items from previous rounds are carried over with fresh line numbers, so `gr` (resolve)
+   is how you say "this question is closed" and stop it from being re-sent.
+2. **Submitted comments become threads** (`💬`) of the next round. They re-anchor when the agent
+   shifts lines around and go `[outdated]` when the code they point at changes — a verification
+   checklist of your past feedback, right in the diff.
+
+`provider = "local"` in setup() makes it the default for bare `:MRCritic` too.
 
 ## Review progress
 

@@ -7,6 +7,7 @@ CONTENTS                                                    *mrcritic-contents*
   2. Requirements ............................ |mrcritic-requirements|
   3. Installation ............................ |mrcritic-installation|
   4. Usage ................................... |mrcritic-usage|
+ 4.1 Local reviews ........................... |mrcritic-local|
   5. Commands ................................ |mrcritic-commands|
   6. Keymaps ................................. |mrcritic-keymaps|
   7. Configuration ........................... |mrcritic-configuration|
@@ -58,12 +59,16 @@ With lazy.nvim: >lua
 ==============================================================================
 4. USAGE                                                      *mrcritic-usage*
 
-`<leader>mr` works out of the box: with no open review it shows the PR list;
-with an open review it jumps back to its tab, checking for new upstream
+`<leader>mr` works out of the box: with no open review it shows the review
+list; with an open review it jumps back to its tab, checking for new upstream
 commits along the way.
 
-1. `:MRCritic` — open the PR list (a star marks PRs where your review is
-   requested), with description preview.
+1. `:MRCritic` — open the review list. Its title holds provider tabs
+   (the hosted provider matching the repo's remote, plus `local` for
+   offline reviews — see |mrcritic-local|); `<Tab>`/`<S-Tab>` switch them
+   in place and the choice sticks for the session. Without telescope a
+   "switch provider" item at the end of the menu does the same.
+   A star marks PRs where your review is requested.
 2. Selecting a PR opens the file picker (reviewed/threads/drafts/AI icons)
    with patch preview.
 3. A file opens in a tab: BASE on the left, HEAD on the right (or unified,
@@ -75,12 +80,44 @@ Comments are only accepted on lines inside diff hunks — the plugin warns you
 elsewhere.
 
 ==============================================================================
+4.1 LOCAL REVIEWS                                       *mrcritic-local*
+
+`:MRCritic local` reviews what exists only in your working directory — no
+push, no MR, no hosting. Built for reviewing LLM-generated code: the agent
+writes into the working tree, you review with the same mechanics as a
+GitHub PR, and submit copies structured feedback to the clipboard to paste
+back to the agent.
+
+Two targets, auto-picked by the bare command (dirty worktree -> worktree,
+clean -> branch):
+
+    worktree    HEAD vs a snapshot of the working tree (`git add -A`
+                semantics: untracked files included, gitignored excluded)
+    branch      merge-base(base, HEAD) vs HEAD — what the MR will look like
+
+Differences from a hosted review:
+
+- `S` copies the review to the clipboard as feedback text instead of
+  POSTing (a copy is kept in stdpath("data")/mrcritic/exports/).
+  The export is self-contained: unresolved items from previous rounds are
+  carried over with fresh line numbers, so every paste gives the agent the
+  full picture.
+- Submitted comments become the threads of the next rounds. They re-anchor
+  when lines shift and go [outdated] when the underlying code changes.
+  `gr` (resolve) marks an item as closed and drops it from future exports.
+
+Set `provider = "local"` in setup() to make bare `:MRCritic` open the local
+targets by default.
+
+==============================================================================
 5. COMMANDS                                                *mrcritic-commands*
 
                                                                         >
     :MRCritic                         PR list
     :MRCritic list <search>           list with search (gh search syntax)
     :MRCritic 123 | owner/repo#123 | <url>
+    :MRCritic local [worktree|branch|list]
+                                      review uncommitted/branch changes
     :MRCritic files | threads | pending | findings | summary | info
     :MRCritic progress | reviewed
     :MRCritic submit [comment|approve|request_changes]
@@ -89,6 +126,7 @@ elsewhere.
     :MRCritic settings                agent, provider, model, behavior
     :MRCritic learn import [repo|all] [N] | distill | rules | stats
 <
+
 ==============================================================================
 6. KEYMAPS                                                  *mrcritic-keymaps*
 
@@ -131,7 +169,7 @@ See |mrcritic-installation| for the lazy.nvim spec. Notable options
 (defaults shown): >lua
 
     require("mrcritic").setup({
-      provider = "auto",          -- "auto" | "github" | "gitlab" (planned)
+      provider = "auto",          -- "auto" | "github" | "local" | "gitlab" (planned)
       inline_comments = true,     -- full comment text under code lines
       diff_mode = "split",        -- "split" | "unified"
       advance_on_reviewed = false,

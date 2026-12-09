@@ -147,5 +147,15 @@ Value: low-medium / effort: low each.
 
 - **GitLab** — stub in `providers/gitlab.lua`, interface documented there. `glab api` for
   REST; note GitLab resolves discussions via REST (`/discussions/:id/resolve`), unlike GitHub.
+- **Local** — implemented in `providers/local.lua` (2025-12): review uncommitted worktree
+  changes (incl. untracked files) or the branch diff without pushing. The worktree is snapshotted
+  as a deterministic commit-tree over a persistent shadow index, so head-movement detection,
+  the diff view and content fetching reuse the stock machinery. Submit renders feedback for
+  the code author (an LLM agent) into the clipboard instead of POSTing; submitted comments live
+  on as rounds in `data/rounds/`, synthesized back into threads with content-based re-anchoring,
+  and unresolved items are carried over into every new export until resolved.
+  Natural next steps: piping the feedback straight into an agent CLI (the loop is one step away),
+  a rounds history picker, explicit range targets (`HEAD~3…`), interdiff “what changed since
+  the previous round” — which is also the cheapest test bed for idea #1 above.
 - Optional-provider methods added 2025-11: `thread_activity` (comment-activity probe),
   `set_thread_resolved` — providers may omit them, features degrade gracefully.
