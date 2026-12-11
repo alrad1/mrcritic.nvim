@@ -194,73 +194,75 @@ end
 -- The last provider tab the user picked; sticky for the rest of the nvim session.
 M._last_provider = nil
 
--- MR/PR list with provider tabs: the hosted provider matching the repo's remote plus local
--- reviews (gitlab appears on gitlab-looking remotes even though it is not implemented yet —
--- the tab then shows why). `<Tab>`/`<S-Tab>` cycle the tabs in place; without telescope a
--- "switch provider" pseudo-item does the same by reopening the menu.
+local function format_mr(pr)
+  if pr._switch then
+    return "⇄ switch provider (or use telescope for live <Tab> switching)"
+  end
+  local cur = R().session
+  local prov = pr._prov or {}
+  local open_mark = cur and cur.number == pr.number and cur.repo == prov.repo and cur.provider.name == prov.name
+  return string.format(
+    "%s%s #%-5d %s %s%s  @%s",
+    pr.requested_me and "★" or " ",
+    open_mark and "▸" or " ",
+    pr.number,
+    decision_icon(pr.decision),
+    pr.draft and "[draft] " or "",
+    pr.title,
+    pr.author
+  )
+end
+
+local function preview_mr(pr, bufnr)
+  if pr._switch then
+    set_preview(bufnr, { "Pick this to cycle to the next provider tab." }, "text")
+    return
+  end
+  local prov = pr._prov or {}
+  local header = {
+    "# " .. (pr.title or ""),
+    "",
+    string.format("- #%d by @%s%s", pr.number, pr.author or "?", pr.draft and " (draft)" or ""),
+    string.format("- `%s` → `%s`", pr.head or "?", pr.base or "?"),
+    string.format("- updated %s", (pr.updated_at or ""):sub(1, 10)),
+    pr.requested_me and "- ★ your review is requested" or "",
+    "",
+  }
+  local function render()
+    local lines = vim.deepcopy(header)
+    vim.list_extend(lines, pr._body or { "_loading description…_" })
+    set_preview(bufnr, lines, "markdown")
+  end
+  render()
+  if not pr._body and type(prov.get) == "function" then
+    prov:get(pr.number, function(gerr, full)
+      pr._body = (gerr or not full) and { "_failed to load_" }
+        or ((full.body or "") ~= "" and util.split_lines(full.body) or { "_No description_" })
+      render()
+    end)
+  end
+end
+
+-- MR/PR list scenario: choose providers, load reviews and supply their UI.
+-- Tab state, coalescing, caching and switching belong to picker_tabs.
 function M.mrs(opts)
   opts = opts or {}
-  local cwd = vim.fn.getcwd()
-  local root = util.git_root(cwd) or cwd
-  local sesh = R().session
-  local github = require("mrcritic.providers.github")
-
-  -- explicit single-provider mode (:MRCritic list / pinned calls may still force one)
-  local forced = opts.provider
-  local host = github.parse_remote(util.git_remote(root))
-  local tabs = {}
-  if forced then
-    tabs = { forced }
-  else
-    if host and host:find("gitlab", 1, true) then
-      tabs[#tabs + 1] = "gitlab"
-    else
-      tabs[#tabs + 1] = "github"
-    end
-    tabs[#tabs + 1] = "local"
-  end
-
-  -- initial tab: the open session's provider first, then the sticky choice, then config, then first
-  local active = 1
-  local preferred = (sesh and sesh.provider and sesh.provider.name)
+  local providers = require("mrcritic.providers")
+  local root = util.git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+  local session = R().session
+  local pinned = session and not providers.is_local(session.provider) and session.provider or nil
+  local host = pinned and pinned.host or require("mrcritic.providers.github").parse_remote(util.git_remote(root))
+  local names = opts.provider and { opts.provider }
+    or { pinned and pinned.name or (host and host:find("gitlab", 1, true) and "gitlab" or "github"), "local" }
+  local preferred = (session and session.provider and session.provider.name)
     or M._last_provider
     or (config.get().provider ~= "auto" and config.get().provider or nil)
-  for i, n in ipairs(tabs) do
-    if n == preferred then
-      active = i
-      break
-    end
-  end
-
   local cfg = config.get().pr_list
-  local cache = {} -- provider name -> { prov?, prs?, err?, loading?, waiters? }
 
-  local function entry(name)
-    return cache[name] or {}
-  end
-
-  local function fetch(name, done)
-    local c = cache[name]
-    if c and (c.prs or c.err) then
-      done(c)
-      return
-    end
-    if c and c.loading then
-      c.waiters[#c.waiters + 1] = done
-      return
-    end
-    c = { loading = true, waiters = { done } }
-    cache[name] = c
-    local function finish()
-      c.loading = false
-      for _, w in ipairs(c.waiters) do
-        w(c)
-      end
-    end
-    require("mrcritic.providers").resolve(root, { provider = name }, function(rerr, prov)
+  local function load(name, done)
+    local function resolved(rerr, prov)
       if rerr then
-        c.err = rerr
-        finish()
+        done(rerr)
         return
       end
       require("mrcritic.job").parallel({
@@ -276,7 +278,8 @@ function M.mrs(opts)
         end,
       }, function(res)
         if res.list.err then
-          c.err = res.list.err
+          done(res.list.err)
+          return
         else
           local me = res.me.value
           local prs = res.list.value or {}
@@ -291,164 +294,53 @@ function M.mrs(opts)
             end
             return a.number > b.number
           end)
-          c.prov = prov
-          c.prs = prs
+          done(nil, { prov = prov, prs = prs })
         end
-        finish()
       end)
-    end)
-  end
-
-  local handle -- telescope refresh handle of the open picker (nil for vim.ui.select or when closed)
-  local function refresh_now()
-    if handle then
-      handle.refresh()
     end
-  end
-
-  local function cur_items()
-    local items = vim.list_extend({}, entry(tabs[active]).prs or {})
-    if not has_telescope() and #tabs > 1 then
-      items[#items + 1] = { _switch = true }
-    end
-    return items
-  end
-
-  local function tabs_title()
-    local parts = {}
-    for i, n in ipairs(tabs) do
-      parts[#parts + 1] = i == active and ("[" .. n .. "]") or n
-    end
-    -- the switch hint goes right after the tab strip, so it is always visible
-    -- before the (truncatable) repo/error tail
-    local title = table.concat(parts, "  ")
-    if #tabs > 1 and has_telescope() then
-      title = title .. " · <Tab>: switch"
-    end
-    local c = entry(tabs[active])
-    if c.err then
-      title = title .. " · ⚠ " .. util.first_line(c.err, 70)
-    elseif c.loading or not c.prs then
-      title = title .. " · loading…"
-    elseif c.prov then
-      local repo = (c.prov.repo or ""):gsub("^local:", "")
-      local kind = c.prov.name == "local" and "targets" or (c.prov.label or "MR") .. "s"
-      title = string.format("%s · %s · %s", title, kind, repo)
-    end
-    return title .. ai_note()
-  end
-
-  local open
-  local function switch(delta)
-    active = ((active - 1 + delta) % #tabs) + 1
-    M._last_provider = tabs[active]
-    if has_telescope() then
-      refresh_now() -- repaint immediately: cached items or the loading state
-      fetch(tabs[active], refresh_now)
+    if pinned and pinned.name == name then
+      resolved(nil, pinned)
     else
-      -- vim.ui.select cannot refresh in place: reopen once the data arrives
-      fetch(tabs[active], function()
-        open()
-      end)
+      require("mrcritic.providers").resolve(root, { provider = name }, resolved)
     end
   end
 
-  local mappings = {}
-  if #tabs > 1 then
-    mappings["<Tab>"] = {
-      desc = "next provider",
-      no_item = true,
-      fn = function()
-        switch(1)
+  require("mrcritic.picker_tabs")
+    .new({
+      names = names,
+      preferred = preferred,
+      load = load,
+      items = function(entry)
+        return entry.prs or {}
       end,
-    }
-    mappings["<S-Tab>"] = {
-      desc = "previous provider",
-      no_item = true,
-      fn = function()
-        switch(-1)
+      live = has_telescope,
+      pick = M.pick,
+      on_switch = function(name)
+        M._last_provider = name
       end,
-    }
-  end
-
-  local function pick_opts()
-    return {
-      title = tabs_title,
-      allow_empty = true,
-      items = cur_items,
-      format = function(pr)
-        if pr._switch then
-          return "⇄ switch provider (or use telescope for live <Tab> switching)"
+      describe = function(entry)
+        local tail
+        if entry.err then
+          tail = " · ⚠ " .. util.first_line(entry.err, 70)
+        elseif entry.loading or not entry.prs then
+          tail = " · loading…"
+        else
+          local prov = entry.prov
+          local kind = providers.is_local(prov) and "targets" or (prov.label or "MR") .. "s"
+          tail = string.format(" · %s · %s", kind, (prov.repo or ""):gsub("^local:", ""))
         end
-        local cur = R().session
-        local prov = pr._prov or {}
-        local open_mark = cur and cur.number == pr.number and cur.repo == prov.repo and cur.provider.name == prov.name
-        return string.format(
-          "%s%s #%-5d %s %s%s  @%s",
-          pr.requested_me and "★" or " ",
-          open_mark and "▸" or " ",
-          pr.number,
-          decision_icon(pr.decision),
-          pr.draft and "[draft] " or "",
-          pr.title,
-          pr.author
-        )
+        return tail .. ai_note()
       end,
-      preview = function(pr, bufnr)
-        if pr._switch then
-          set_preview(bufnr, { "Pick this to cycle to the next provider tab." }, "text")
-          return
-        end
-        local prov = pr._prov or {}
-        local header = {
-          "# " .. (pr.title or ""),
-          "",
-          string.format("- #%d by @%s%s", pr.number, pr.author or "?", pr.draft and " (draft)" or ""),
-          string.format("- `%s` → `%s`", pr.head or "?", pr.base or "?"),
-          string.format("- updated %s", (pr.updated_at or ""):sub(1, 10)),
-          pr.requested_me and "- ★ your review is requested" or "",
-          "",
-        }
-        local function render()
-          local lines = vim.deepcopy(header)
-          vim.list_extend(lines, pr._body or { "_loading description…_" })
-          set_preview(bufnr, lines, "markdown")
-        end
-        render()
-        if not pr._body and type(prov.get) == "function" then
-          prov:get(pr.number, function(gerr, full)
-            pr._body = (gerr or not full) and { "_failed to load_" }
-              or ((full.body or "") ~= "" and util.split_lines(full.body) or { "_No description_" })
-            render()
-          end)
-        end
-      end,
-      on_select = function(pr)
-        if pr._switch then
-          switch(1)
-          return
-        end
-        local prov = pr._prov or {}
-        R().open({ number = pr.number, repo = prov.repo, host = prov.host, provider = prov.name })
-      end,
-      mappings = mappings,
-      no_hints = #tabs > 1, -- the switch hint is baked into the tab strip instead
-    }
-  end
-
-  function open()
-    if has_telescope() then
-      handle = M.pick(pick_opts())
-      fetch(tabs[active], refresh_now)
-    else
-      -- vim.ui.select shows items immediately and cannot refresh, so wait for the data first
-      fetch(tabs[active], function()
-        M.pick(pick_opts())
-      end)
-    end
-  end
-
-  open()
+      pick_opts = {
+        format = format_mr,
+        preview = preview_mr,
+        on_select = function(pr)
+          local prov = pr._prov
+          R().open({ number = pr.number, repo = prov.repo, host = prov.host, provider = prov.name })
+        end,
+      },
+    })
+    :open()
 end
 
 ---------------------------------------------------------------------------

@@ -1047,7 +1047,7 @@ function M.goto_file()
   -- local reviews track the worktree itself, so the comparison is meaningless there
   if
     s.provider
-    and s.provider.name ~= "local"
+    and not require("mrcritic.providers").is_local(s.provider)
     and vim.trim(vim.fn.system({ "git", "-C", s.root, "rev-parse", "HEAD" })) ~= s.head_sha
   then
     util.notify("Working tree is not at the PR head; lines may differ")

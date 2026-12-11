@@ -3,6 +3,11 @@ local util = require("mrcritic.util")
 
 local M = {}
 
+-- Capability predicate used by sessions and UI; absent means hosted provider.
+function M.is_local(provider)
+  return provider ~= nil and provider.is_local == true
+end
+
 function M.get(name)
   return require("mrcritic.providers." .. name)
 end

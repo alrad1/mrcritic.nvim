@@ -4,6 +4,8 @@ local job = require("mrcritic.job")
 local diff = require("mrcritic.diff")
 local state = require("mrcritic.state")
 local ui = require("mrcritic.ui")
+local providers = require("mrcritic.providers")
+local TARGET = require("mrcritic.providers.local.targets").TARGET
 
 local M = {}
 
@@ -46,7 +48,7 @@ end
 
 local function label(s)
   -- local reviews have no meaningful number; the target (worktree / branch) says more
-  if s and s.provider and s.provider.name == "local" and s.pr and s.pr.head then
+  if s and providers.is_local(s.provider) and s.pr and s.pr.head then
     return "local · " .. s.pr.head
   end
   return (s and s.provider.label or "MR") .. " #" .. (s and s.number or "?")
@@ -122,7 +124,7 @@ function M.handle_pr_update(s, pr)
   end
   s.upstream = { head_sha = pr.head_sha, state = pr.state }
   if head_moved and pr.state == "OPEN" and require("mrcritic.config").get().auto_refresh then
-    local what = s.provider.name == "local" and "changed — reloading…"
+    local what = providers.is_local(s.provider) and "changed — reloading…"
       or "has new commits upstream — reloading…"
     util.notify(label(s) .. " " .. what)
     M.refresh({ auto = true, pr = pr })
@@ -140,8 +142,8 @@ function M.handle_pr_update(s, pr)
     msg = string.format("%s was reopened upstream — %s", label(s), how)
   else
     -- local reviews watch the working tree / the local branch, not a remote
-    if s.provider.name == "local" then
-      local what = s.number == 1 and "the working tree changed" or "the branch moved"
+    if providers.is_local(s.provider) then
+      local what = s.number == TARGET.worktree and "the working tree changed" or "the branch moved"
       msg = string.format("%s: %s — %s", label(s), what, how)
     else
       msg = string.format("%s has new commits upstream — %s", label(s), how)
@@ -245,7 +247,7 @@ function M.sync_comments(s)
       local who = vim.tbl_keys(authors)
       local suffix = #who == 1 and (" · @" .. tostring(who[1])) or ""
       util.notify(string.format("💬 %s: %s%s", label(s), table.concat(parts, ", "), suffix))
-    end)
+    end, s.pr)
   end
   if type(s.provider.viewer) == "function" then
     s.provider:viewer(function(_, me)
@@ -270,8 +272,8 @@ function M.upstream_note()
     return (up.state == "MERGED" and "✔" or "✗") .. " " .. up.state:lower() .. " upstream"
   end
   if up.head_sha ~= s.head_sha then
-    if s.provider.name == "local" then
-      return s.number == 1 and "↑ worktree changed" or "↑ branch moved"
+    if providers.is_local(s.provider) then
+      return s.number == TARGET.worktree and "↑ worktree changed" or "↑ branch moved"
     end
     return "↑ new commits upstream"
   end
@@ -281,7 +283,6 @@ end
 function M.open(arg)
   local cwd = vim.fn.getcwd()
   local root = util.git_root(cwd) or cwd
-  local providers = require("mrcritic.providers")
   local ref = type(arg) == "table" and arg or providers.parse_ref(root, tostring(arg))
   if not ref then
     util.error("Cannot parse MR reference: " .. tostring(arg))
@@ -313,10 +314,10 @@ function M.open(arg)
       end
       job.parallel({
         files = function(done)
-          prov:files(pr.number, done)
+          prov:files(pr.number, done, pr)
         end,
         threads = function(done)
-          prov:threads(pr.number, done)
+          prov:threads(pr.number, done, pr)
         end,
         merge_base = function(done)
           prov:merge_base(pr.base_sha, pr.head_sha, done)
@@ -442,10 +443,10 @@ function M.refresh(opts)
   local function apply(pr)
     job.parallel({
       files = function(done)
-        s.provider:files(pr.number, done)
+        s.provider:files(pr.number, done, pr)
       end,
       threads = function(done)
-        s.provider:threads(pr.number, done)
+        s.provider:threads(pr.number, done, pr)
       end,
       merge_base = function(done)
         s.provider:merge_base(pr.base_sha, pr.head_sha, done)
@@ -551,7 +552,7 @@ function M.reload_threads(cb)
     if cb then
       cb()
     end
-  end)
+  end, s.pr)
 end
 
 ---------------------------------------------------------------------------
@@ -887,6 +888,8 @@ function M.submit(event)
         util.notify("Submitting review…")
         s.provider:submit_review(s.number, {
           commit_id = s.head_sha,
+          base_sha = s.base_sha,
+          title = s.pr and s.pr.title,
           event = ev,
           body = body,
           comments = inline,

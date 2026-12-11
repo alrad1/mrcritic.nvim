@@ -1110,6 +1110,10 @@ test("mrs provider tabs in fallback mode", function()
   picker._last_provider = nil
 end)
 
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/local.lua")(test, eq, tmp)
+
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/refactors.lua")(test, eq)
+
 -- every module loads
 for _, m in ipairs({
   "mrcritic",
@@ -1122,6 +1126,13 @@ for _, m in ipairs({
   "mrcritic.providers",
   "mrcritic.providers.gitlab",
   "mrcritic.providers.local",
+  "mrcritic.providers.local.snapshot",
+  "mrcritic.providers.local.diff",
+  "mrcritic.providers.local.rounds",
+  "mrcritic.providers.local.export",
+  "mrcritic.providers.local.render",
+  "mrcritic.providers.local.targets",
+  "mrcritic.picker_tabs",
 }) do
   test("require " .. m, function()
     require(m)
