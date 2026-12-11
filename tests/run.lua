@@ -752,6 +752,368 @@ test("check_updates picks up comment activity", function()
   review.session = nil
 end)
 
+test("local _parse_diff", function()
+  local lprov = require("mrcritic.providers.local")
+  local out = table.concat({
+    "diff --git a/a.txt b/a.txt",
+    "index df967b9..1234567 100644",
+    "--- a/a.txt",
+    "+++ b/a.txt",
+    "@@ -1,3 +1,4 @@",
+    " line1",
+    "-line2",
+    "+line2 modified",
+    "+inserted",
+    " line3",
+    "diff --git a/new.md b/new.md",
+    "new file mode 100644",
+    "index 0000000..af48223",
+    "--- /dev/null",
+    "+++ b/new.md",
+    "@@ -0,0 +1 @@",
+    "+hello",
+    "\\ No newline at end of file",
+    "diff --git a/old.txt b/old.txt",
+    "deleted file mode 100644",
+    "index 1111111..0000000",
+    "--- a/old.txt",
+    "+++ /dev/null",
+    "@@ -1 +0,0 @@",
+    "-gone",
+    "diff --git a/x.txt b/y.txt",
+    "similarity index 90%",
+    "rename from x.txt",
+    "rename to y.txt",
+    "index 2222222..3333333 100644",
+    "--- a/x.txt",
+    "+++ b/y.txt",
+    "@@ -1 +1 @@",
+    "-a",
+    "+b",
+    "diff --git a/bin.dat b/bin.dat",
+    "index 4444444..5555555 100644",
+    "Binary files a/bin.dat and b/bin.dat differ",
+    "",
+  }, "\n")
+  local files = lprov._parse_diff(out)
+  eq(#files, 5)
+  eq({ files[1].path, files[1].status, files[1].additions, files[1].deletions }, { "a.txt", "modified", 2, 1 })
+  assert(files[1].patch:find("^@@"), "patch starts at the first hunk")
+  assert(not files[1].patch:find("diff %-%-git"), "patch has no headers")
+  eq({ files[2].path, files[2].status }, { "new.md", "added" })
+  eq(files[2].old_path, nil)
+  eq({ files[3].path, files[3].status, files[3].deletions }, { "old.txt", "removed", 1 })
+  eq({ files[4].path, files[4].old_path, files[4].status }, { "y.txt", "x.txt", "renamed" })
+  eq(files[5].patch, nil) -- binary: no textual diff
+  eq(lprov._parse_diff(""), {})
+
+  -- paths with spaces carry a trailing tab in ---/+++ lines; unicode paths are octal-quoted
+  local weird = table.concat({
+    "diff --git a/dir with spaces/f.lua b/dir with spaces/f.lua",
+    "index 1111111..2222222 100644",
+    "--- a/dir with spaces/f.lua\t",
+    "+++ b/dir with spaces/f.lua\t",
+    "@@ -1 +1,2 @@",
+    " base",
+    "+changed",
+    'diff --git "a/\\321\\204\\320\\260.lua" "b/\\321\\204\\320\\260.lua"',
+    "index 3333333..4444444 100644",
+    '--- "a/\\321\\204\\320\\260.lua"',
+    '+++ "b/\\321\\204\\320\\260.lua"',
+    "@@ -1 +1,2 @@",
+    " x",
+    "+y",
+    "",
+  }, "\n")
+  local wf = lprov._parse_diff(weird)
+  eq(#wf, 2)
+  eq(wf[1].path, "dir with spaces/f.lua")
+  eq(wf[2].path, "\209\132\208\176.lua") -- octal-decoded unicode ("фа.lua"), no b/ prefix, no quotes
+  assert(not wf[2].path:find("^b/"), "prefix stripped from quoted paths")
+end)
+
+test("local _reanchor", function()
+  local lprov = require("mrcritic.providers.local")
+  local file = {
+    path = "a.txt",
+    patch = table.concat({
+      "@@ -1,3 +1,5 @@",
+      " top",
+      " more",
+      " target line",
+      " tail",
+      " end",
+    }, "\n"),
+  }
+  -- fast path: same line, same content
+  eq(lprov._reanchor({ line = 3, line_text = "target line", side = "RIGHT" }, file), 3)
+  -- shifted: content moved within the hunk
+  eq(lprov._reanchor({ line = 1, line_text = "target line", side = "RIGHT" }, file), 3)
+  -- missing content: outdated
+  eq(lprov._reanchor({ line = 3, line_text = "gone forever", side = "RIGHT" }, file), nil)
+  -- ambiguous content: outdated rather than a random guess
+  local dup = { path = "d", patch = "@@ -1,4 +1,4 @@\n other\n-x\n+y\n same\n same" }
+  eq(lprov._reanchor({ line = 1, line_text = "same", side = "RIGHT" }, dup), nil)
+  -- no line_text recorded: keep the position while it is commentable
+  eq(lprov._reanchor({ line = 3, side = "RIGHT" }, file), 3)
+  eq(lprov._reanchor({ line = 99, side = "RIGHT" }, file), nil)
+  -- LEFT side uses old line numbers
+  local left = { path = "l", patch = "@@ -5,3 +5,2 @@\n ctx\n-removed here\n tail" }
+  eq(lprov._reanchor({ line = 6, line_text = "removed here", side = "LEFT" }, left), 6)
+  eq(lprov._reanchor({ line = 6, line_text = "removed here", side = "RIGHT" }, left), nil)
+end)
+
+test("local _render_export", function()
+  local lprov = require("mrcritic.providers.local")
+  local text = lprov._render_export({
+    round = 2,
+    event = "REQUEST_CHANGES",
+    target = "Uncommitted changes",
+    summary = "almost there",
+    carry = {
+      {
+        path = "a.lua",
+        line = 42,
+        side = "RIGHT",
+        body = "still broken",
+        round = 1,
+        context = " 40  \n 41  \n42→ x",
+      },
+    },
+    fresh = {
+      { path = "b.lua", line = 9, start_line = 7, side = "RIGHT", body = "new\ncomment", context = " 9→ y" },
+      { path = "c.lua", line = 3, side = "LEFT", body = "why removed" },
+    },
+  })
+  assert(text:find("round 2", 1, true), "round in title")
+  assert(text:find("REQUEST_CHANGES", 1, true), "verdict present")
+  assert(text:find("Carried over", 1, true), "carry section")
+  assert(text:find("`a.lua:42` (round 1)", 1, true), "carry item marked with its round, got:\n" .. text)
+  assert(text:find("`b.lua:7%-9`"), "range rendered")
+  assert(text:find("`c.lua:3` %[removed line%]"), "LEFT side marked")
+  assert(text:find("## Summary", 1, true), "summary section")
+  -- items are numbered sequentially across sections
+  assert(text:find("### 1%.") and text:find("### 2%.") and text:find("### 3%."), "sequential numbering")
+end)
+
+test("local provider end-to-end", function()
+  local lprov = require("mrcritic.providers.local")
+  local util = require("mrcritic.util")
+  -- a real git repo in a temp dir
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local function git(args)
+    local cmd = { "git", "-C", dir }
+    vim.list_extend(cmd, args)
+    local res = vim.system(cmd, { text = true }):wait()
+    return res.code == 0, vim.trim(res.stdout or "")
+  end
+  git({ "init", "-q", "-b", "main" })
+  git({ "config", "user.email", "t@t" })
+  git({ "config", "user.name", "tester" })
+  util.write_file(dir .. "/a.txt", "line1\nline2\nline3\n")
+  git({ "add", "a.txt" })
+  git({ "commit", "-q", "-m", "base" })
+  -- the LLM works: modifies a tracked file, creates an untracked one
+  util.write_file(dir .. "/a.txt", "line1\nline2 modified\nline3\n")
+  util.write_file(dir .. "/new.md", "hello\n")
+
+  local prov = lprov.new({ cwd = dir })
+  assert(prov.repo:find("^local:"), "repo identity is namespaced: " .. prov.repo)
+
+  local function wait_for(fn)
+    local result, err
+    fn(function(e, v)
+      err = e
+      result = v
+    end)
+    vim.wait(5000, function()
+      return result ~= nil or err ~= nil
+    end)
+    if err then
+      error(err, 2)
+    end
+    return result
+  end
+
+  -- get: head is a real commit-ish, base is HEAD
+  local pr = wait_for(function(cb)
+    prov:get(1, cb)
+  end)
+  eq(pr.state, "OPEN")
+  eq(pr.head, "worktree")
+  local ok, head_commit = git({ "rev-parse", "HEAD" })
+  assert(ok)
+  eq(pr.base_sha, head_commit)
+  assert(pr.head_sha ~= head_commit, "snapshot commit differs from HEAD")
+
+  -- files: modified tracked + untracked addition
+  local files = wait_for(function(cb)
+    prov:files(1, cb)
+  end)
+  eq(#files, 2)
+  local by_path = {}
+  for _, f in ipairs(files) do
+    by_path[f.path] = f
+  end
+  eq(by_path["a.txt"].status, "modified")
+  eq(by_path["new.md"].status, "added")
+  assert(by_path["new.md"].patch:find("hello", 1, true), "untracked content in the diff")
+
+  -- content is readable through the snapshot commit
+  local content = wait_for(function(cb)
+    prov:file_content(pr.head_sha, "new.md", cb)
+  end)
+  eq(vim.trim(content), "hello")
+
+  -- determinism: same worktree → same head sha
+  local pr2 = wait_for(function(cb)
+    prov:get(1, cb)
+  end)
+  eq(pr2.head_sha, pr.head_sha)
+
+  -- submit a review round with one comment on a.txt:2
+  wait_for(function(cb)
+    prov:submit_review(1, {
+      commit_id = pr.head_sha,
+      event = "COMMENT",
+      body = "please fix",
+      comments = { { path = "a.txt", line = 2, side = "RIGHT", body = "this line is wrong" } },
+    }, cb)
+  end)
+
+  -- threads: the round comment shows up, anchored and open
+  local threads = wait_for(function(cb)
+    prov:threads(1, cb)
+  end)
+  eq(#threads, 1)
+  eq(
+    { threads[1].line, threads[1].body, threads[1].outdated, threads[1].is_resolved },
+    { 2, "this line is wrong", false, false }
+  )
+  eq(threads[1].author, "tester")
+  assert(threads[1].thread_id, "resolvable")
+
+  -- resolve/unresolve roundtrip
+  local resolved = wait_for(function(cb)
+    prov:set_thread_resolved(threads[1].thread_id, true, function(err, v)
+      cb(err, v ~= nil and v or nil)
+    end)
+  end)
+  eq(resolved, true)
+  threads = wait_for(function(cb)
+    prov:threads(1, cb)
+  end)
+  eq(threads[1].is_resolved, true)
+  wait_for(function(cb)
+    prov:set_thread_resolved(threads[1].thread_id, false, function(err, v)
+      cb(err, v ~= nil and v or nil)
+    end)
+  end)
+
+  -- shift the content down: the agent inserts two lines at the top — the comment follows its line
+  util.write_file(dir .. "/a.txt", "added\nadded\nline1\nline2 modified\nline3\n")
+  threads = wait_for(function(cb)
+    prov:threads(1, cb)
+  end)
+  eq(threads[1].line, 4)
+  eq(threads[1].outdated, false)
+
+  -- the agent fixes exactly that line: the comment can no longer be located → outdated
+  util.write_file(dir .. "/a.txt", "added\nadded\nline1\ncompletely different\nline3\n")
+  threads = wait_for(function(cb)
+    prov:threads(1, cb)
+  end)
+  eq(threads[1].outdated, true)
+
+  -- export file was written and carries the feedback
+  local exports = vim.fn.glob(tmp .. "/exports/*.md", false, true)
+  assert(#exports >= 1, "export file written")
+  local export_text = util.read_file(exports[1]) or ""
+  assert(export_text:find("this line is wrong", 1, true), "comment in the export")
+  assert(export_text:find("please fix", 1, true), "summary in the export")
+  assert(export_text:find("line2 modified", 1, true), "line context in the export")
+
+  vim.fn.delete(dir, "rf")
+end)
+
+test("mrs provider tabs in fallback mode", function()
+  -- no telescope in the test env, so this exercises the vim.ui.select path end-to-end:
+  -- initial tab, the tab strip, the pseudo-switch item and switching into the local tab
+  local util = require("mrcritic.util")
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local function git(args)
+    local cmd = { "git", "-C", dir }
+    vim.list_extend(cmd, args)
+    vim.system(cmd, { text = true }):wait()
+  end
+  git({ "init", "-q", "-b", "main" })
+  git({ "config", "user.email", "t@t" })
+  git({ "config", "user.name", "tester" })
+  util.write_file(dir .. "/a.txt", "x\n")
+  git({ "add", "." })
+  git({ "commit", "-q", "-m", "base" })
+  util.write_file(dir .. "/a.txt", "x\ny\n") -- dirty worktree
+
+  local picker = require("mrcritic.picker")
+  picker._last_provider = nil
+  local menus = {}
+  local orig_select = vim.ui.select
+  vim.ui.select = function(items, opts, cb)
+    menus[#menus + 1] = {
+      prompt = opts.prompt,
+      items = vim.tbl_map(opts.format_item, items),
+      raw = items,
+    }
+    if #menus == 1 then
+      for _, it in ipairs(items) do
+        if it._switch then
+          vim.schedule(function()
+            cb(it)
+          end)
+          return
+        end
+      end
+    end
+    cb(nil)
+  end
+  local orig_cwd = vim.fn.getcwd()
+  vim.cmd("cd " .. dir)
+  picker.mrs()
+  vim.wait(6000, function()
+    return #menus >= 2
+  end, 100)
+  vim.cmd("cd " .. orig_cwd)
+  vim.ui.select = orig_select
+  vim.fn.delete(dir, "rf")
+
+  assert(#menus >= 2, "expected initial menu + post-switch menu")
+  assert(menus[1].prompt:find("%[github%]"), "github tab active first, got: " .. menus[1].prompt)
+  assert(menus[1].prompt:find("local"), "local tab visible in the strip")
+  local has_switch = false
+  for _, it in ipairs(menus[1].items) do
+    if it:find("switch provider", 1, true) then
+      has_switch = true
+    end
+  end
+  assert(has_switch, "pseudo-switch item present")
+  assert(menus[2].prompt:find("%[local%]"), "local tab active after switch, got: " .. menus[2].prompt)
+  local has_worktree = false
+  for _, it in ipairs(menus[2].items) do
+    if it:find("Uncommitted", 1, true) then
+      has_worktree = true
+    end
+  end
+  assert(has_worktree, "worktree target in the local tab")
+  eq(picker._last_provider, "local")
+  picker._last_provider = nil
+end)
+
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/local.lua")(test, eq, tmp)
+
+dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/refactors.lua")(test, eq)
+
 -- every module loads
 for _, m in ipairs({
   "mrcritic",
@@ -763,6 +1125,14 @@ for _, m in ipairs({
   "mrcritic.health",
   "mrcritic.providers",
   "mrcritic.providers.gitlab",
+  "mrcritic.providers.local",
+  "mrcritic.providers.local.snapshot",
+  "mrcritic.providers.local.diff",
+  "mrcritic.providers.local.rounds",
+  "mrcritic.providers.local.export",
+  "mrcritic.providers.local.render",
+  "mrcritic.providers.local.targets",
+  "mrcritic.picker_tabs",
 }) do
   test("require " .. m, function()
     require(m)

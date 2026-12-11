@@ -59,6 +59,31 @@ function M.json(cmd, opts, cb)
   end)
 end
 
+-- Coalesce concurrent (err, value) operations by key. Results are not cached;
+-- a later call starts a new operation. Clear the entry before invoking waiters
+-- so a callback can safely start the next flight.
+function M.single_flight(owner, key, fn, cb)
+  owner._flights = owner._flights or {}
+  local entry = owner._flights[key]
+  if entry then
+    entry[#entry + 1] = cb
+    return
+  end
+  entry = { cb }
+  owner._flights[key] = entry
+  local finished = false
+  fn(function(err, value)
+    if finished then
+      return
+    end
+    finished = true
+    owner._flights[key] = nil
+    for _, waiter in ipairs(entry) do
+      waiter(err, value)
+    end
+  end)
+end
+
 -- Run named tasks in parallel. Each task is fun(done) where done(err, value).
 -- cb receives { [name] = { err = ..., value = ... } }.
 function M.parallel(tasks, cb)

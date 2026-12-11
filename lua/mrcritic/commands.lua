@@ -19,6 +19,41 @@ M.subcommands = {
   list = function(args)
     P().mrs({ search = table.concat(args, " ") })
   end,
+  -- local review: uncommitted worktree changes or the branch diff, no pushing involved.
+  -- `:MRCritic local` picks the sensible target itself (dirty worktree → worktree, clean → branch).
+  ["local"] = function(args)
+    local cwd = vim.fn.getcwd()
+    local root = util.git_root(cwd)
+    if not root then
+      util.error("Not a git repository: " .. cwd)
+      return
+    end
+    require("mrcritic.providers").resolve(root, { provider = "local" }, function(err, prov)
+      if err then
+        util.error(err)
+        return
+      end
+      local sub = args[1]
+      local function open(number)
+        R().open({ number = number, repo = prov.repo, provider = "local" })
+      end
+      if sub == "worktree" then
+        open(require("mrcritic.providers.local").TARGET.worktree)
+      elseif sub == "branch" then
+        open(require("mrcritic.providers.local").TARGET.branch)
+      elseif sub == "list" then
+        P().mrs({ provider = "local" })
+      else
+        prov:auto_target(function(aerr, number)
+          if aerr then
+            util.warn(aerr .. " (try `:MRCritic local list`)")
+            return
+          end
+          open(number)
+        end)
+      end
+    end)
+  end,
   open = function(args)
     if not args[1] then
       P().mrs()
@@ -125,6 +160,7 @@ local COMPLETIONS = {
   ai = { "summary", "review", "cancel", "log", "status", "use" },
   learn = { "import", "distill", "rules", "stats" },
   submit = { "comment", "approve", "request_changes" },
+  ["local"] = { "worktree", "branch", "list" },
 }
 
 -- `:MRCritic` / <leader>mr: with an open review outside its tab — go back to it (files picker if the tab

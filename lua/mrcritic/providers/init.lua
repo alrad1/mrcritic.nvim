@@ -3,6 +3,11 @@ local util = require("mrcritic.util")
 
 local M = {}
 
+-- Capability predicate used by sessions and UI; absent means hosted provider.
+function M.is_local(provider)
+  return provider ~= nil and provider.is_local == true
+end
+
 function M.get(name)
   return require("mrcritic.providers." .. name)
 end
@@ -24,7 +29,8 @@ end
 ---@param ref? { repo?: string, host?: string }
 ---@param cb fun(err: string|nil, provider: table|nil)
 function M.resolve(cwd, ref, cb)
-  local mod = M.get(name_for(cwd, ref and ref.host))
+  -- an explicit provider in the ref (e.g. "local") wins over config/auto-detection
+  local mod = M.get((ref and ref.provider) or name_for(cwd, ref and ref.host))
   if ref and ref.repo then
     local ok, inst = pcall(mod.new, { repo = ref.repo, host = ref.host, cwd = cwd })
     if not ok then

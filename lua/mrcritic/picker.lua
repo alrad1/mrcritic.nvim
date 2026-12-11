@@ -82,12 +82,35 @@ function M.pick(opts)
   end
 
   local hints = {}
-  for lhs, m in pairs(opts.mappings or {}) do
-    hints[#hints + 1] = lhs .. " " .. m.desc
+  if not opts.no_hints then
+    for lhs, m in pairs(opts.mappings or {}) do
+      hints[#hints + 1] = lhs .. " " .. m.desc
+    end
+    table.sort(hints)
   end
-  table.sort(hints)
   local function full_title()
     return get_title() .. (#hints > 0 and ("  (" .. table.concat(hints, " · ") .. ")") or "")
+  end
+
+  -- captured at creation time, so the picker can be refreshed from outside a keypress
+  -- (e.g. when async data arrives) through the returned handle
+  local captured = {}
+  local function refresh_handle()
+    local picker = captured.picker
+    if not picker then
+      return
+    end
+    local row = math.max(picker:get_selection_row() or 0, 0)
+    local list = opts.items()
+    pcall(function()
+      picker:refresh(make_finder(list), { reset_prompt = false })
+      if picker.prompt_border then
+        pcall(picker.prompt_border.change_title, picker.prompt_border, full_title())
+      end
+    end)
+    vim.defer_fn(function()
+      pcall(picker.set_selection, picker, math.min(row, #list - 1))
+    end, 20)
   end
 
   pickers
@@ -111,6 +134,7 @@ function M.pick(opts)
         end,
       }) or nil,
       attach_mappings = function(prompt_bufnr, map)
+        captured.picker = action_state.get_current_picker(prompt_bufnr)
         actions.select_default:replace(function()
           local entry = action_state.get_selected_entry()
           actions.close(prompt_bufnr)
@@ -149,6 +173,7 @@ function M.pick(opts)
       end,
     })
     :find()
+  return { refresh = refresh_handle }
 end
 
 ---------------------------------------------------------------------------
@@ -166,100 +191,156 @@ local function decision_icon(d)
   return " "
 end
 
-function M.mrs(opts)
-  opts = opts or {}
-  local function open_list(prov)
-    local cfg = config.get().pr_list
-    util.notify("Loading " .. (prov.label or "MR") .. "s…")
-    require("mrcritic.job").parallel({
-      list = function(done)
-        prov:list({ state = cfg.state, limit = cfg.limit, search = opts.search }, done)
-      end,
-      me = function(done)
-        prov:viewer(done)
-      end,
-    }, function(res)
-      if res.list.err then
-        util.error(res.list.err)
-        return
-      end
-      local me = res.me.value
-      local prs = res.list.value or {}
-      for _, pr in ipairs(prs) do
-        pr.requested_me = me ~= nil and vim.tbl_contains(pr.requested, me)
-      end
-      -- review requests addressed to me first
-      table.sort(prs, function(a, b)
-        if a.requested_me ~= b.requested_me then
-          return a.requested_me
-        end
-        return a.number > b.number
-      end)
-      local bodies = {}
-      M.pick({
-        title = string.format("%ss · %s", prov.label or "MR", prov.repo) .. ai_note(),
-        items = function()
-          return prs
-        end,
-        format = function(pr)
-          local cur = R().session
-          local open = cur and cur.number == pr.number and cur.repo == prov.repo
-          return string.format(
-            "%s%s #%-5d %s %s%s  @%s",
-            pr.requested_me and "★" or " ",
-            open and "▸" or " ",
-            pr.number,
-            decision_icon(pr.decision),
-            pr.draft and "[draft] " or "",
-            pr.title,
-            pr.author
-          )
-        end,
-        preview = function(pr, bufnr)
-          local header = {
-            "# " .. pr.title,
-            "",
-            string.format("- #%d by @%s%s", pr.number, pr.author, pr.draft and " (draft)" or ""),
-            string.format("- `%s` → `%s`", pr.head or "?", pr.base or "?"),
-            string.format("- updated %s", (pr.updated_at or ""):sub(1, 10)),
-            pr.requested_me and "- ★ your review is requested" or "",
-            "",
-          }
-          local function render()
-            local lines = vim.deepcopy(header)
-            vim.list_extend(lines, bodies[pr.number] or { "_loading description…_" })
-            set_preview(bufnr, lines, "markdown")
-          end
-          render()
-          if not bodies[pr.number] then
-            prov:get(pr.number, function(gerr, full)
-              bodies[pr.number] = gerr and { "_failed to load_" }
-                or (full.body ~= "" and util.split_lines(full.body) or { "_No description_" })
-              render()
-            end)
-          end
-        end,
-        on_select = function(pr)
-          R().open({ number = pr.number, repo = prov.repo, host = prov.host })
-        end,
-      })
-    end)
+-- The last provider tab the user picked; sticky for the rest of the nvim session.
+M._last_provider = nil
+
+local function format_mr(pr)
+  if pr._switch then
+    return "⇄ switch provider (or use telescope for live <Tab> switching)"
   end
-  -- an open review pins the list to its own repository (it may differ from the cwd cross-repo)
-  local s = R().session
-  if s and s.provider then
-    open_list(s.provider)
+  local cur = R().session
+  local prov = pr._prov or {}
+  local open_mark = cur and cur.number == pr.number and cur.repo == prov.repo and cur.provider.name == prov.name
+  return string.format(
+    "%s%s #%-5d %s %s%s  @%s",
+    pr.requested_me and "★" or " ",
+    open_mark and "▸" or " ",
+    pr.number,
+    decision_icon(pr.decision),
+    pr.draft and "[draft] " or "",
+    pr.title,
+    pr.author
+  )
+end
+
+local function preview_mr(pr, bufnr)
+  if pr._switch then
+    set_preview(bufnr, { "Pick this to cycle to the next provider tab." }, "text")
     return
   end
-  local cwd = vim.fn.getcwd()
-  local root = util.git_root(cwd) or cwd
-  require("mrcritic.providers").resolve(root, nil, function(err, prov)
-    if err then
-      util.error(err)
-      return
+  local prov = pr._prov or {}
+  local header = {
+    "# " .. (pr.title or ""),
+    "",
+    string.format("- #%d by @%s%s", pr.number, pr.author or "?", pr.draft and " (draft)" or ""),
+    string.format("- `%s` → `%s`", pr.head or "?", pr.base or "?"),
+    string.format("- updated %s", (pr.updated_at or ""):sub(1, 10)),
+    pr.requested_me and "- ★ your review is requested" or "",
+    "",
+  }
+  local function render()
+    local lines = vim.deepcopy(header)
+    vim.list_extend(lines, pr._body or { "_loading description…_" })
+    set_preview(bufnr, lines, "markdown")
+  end
+  render()
+  if not pr._body and type(prov.get) == "function" then
+    prov:get(pr.number, function(gerr, full)
+      pr._body = (gerr or not full) and { "_failed to load_" }
+        or ((full.body or "") ~= "" and util.split_lines(full.body) or { "_No description_" })
+      render()
+    end)
+  end
+end
+
+-- MR/PR list scenario: choose providers, load reviews and supply their UI.
+-- Tab state, coalescing, caching and switching belong to picker_tabs.
+function M.mrs(opts)
+  opts = opts or {}
+  local providers = require("mrcritic.providers")
+  local root = util.git_root(vim.fn.getcwd()) or vim.fn.getcwd()
+  local session = R().session
+  local pinned = session and not providers.is_local(session.provider) and session.provider or nil
+  local host = pinned and pinned.host or require("mrcritic.providers.github").parse_remote(util.git_remote(root))
+  local names = opts.provider and { opts.provider }
+    or { pinned and pinned.name or (host and host:find("gitlab", 1, true) and "gitlab" or "github"), "local" }
+  local preferred = (session and session.provider and session.provider.name)
+    or M._last_provider
+    or (config.get().provider ~= "auto" and config.get().provider or nil)
+  local cfg = config.get().pr_list
+
+  local function load(name, done)
+    local function resolved(rerr, prov)
+      if rerr then
+        done(rerr)
+        return
+      end
+      require("mrcritic.job").parallel({
+        list = function(done2)
+          prov:list({ state = cfg.state, limit = cfg.limit, search = opts.search }, done2)
+        end,
+        me = function(done2)
+          if type(prov.viewer) == "function" then
+            prov:viewer(done2)
+          else
+            done2(nil, nil)
+          end
+        end,
+      }, function(res)
+        if res.list.err then
+          done(res.list.err)
+          return
+        else
+          local me = res.me.value
+          local prs = res.list.value or {}
+          for _, pr in ipairs(prs) do
+            pr._prov = prov
+            pr.requested_me = me ~= nil and vim.tbl_contains(pr.requested or {}, me)
+          end
+          -- review requests addressed to me first
+          table.sort(prs, function(a, b)
+            if a.requested_me ~= b.requested_me then
+              return a.requested_me
+            end
+            return a.number > b.number
+          end)
+          done(nil, { prov = prov, prs = prs })
+        end
+      end)
     end
-    open_list(prov)
-  end)
+    if pinned and pinned.name == name then
+      resolved(nil, pinned)
+    else
+      require("mrcritic.providers").resolve(root, { provider = name }, resolved)
+    end
+  end
+
+  require("mrcritic.picker_tabs")
+    .new({
+      names = names,
+      preferred = preferred,
+      load = load,
+      items = function(entry)
+        return entry.prs or {}
+      end,
+      live = has_telescope,
+      pick = M.pick,
+      on_switch = function(name)
+        M._last_provider = name
+      end,
+      describe = function(entry)
+        local tail
+        if entry.err then
+          tail = " · ⚠ " .. util.first_line(entry.err, 70)
+        elseif entry.loading or not entry.prs then
+          tail = " · loading…"
+        else
+          local prov = entry.prov
+          local kind = providers.is_local(prov) and "targets" or (prov.label or "MR") .. "s"
+          tail = string.format(" · %s · %s", kind, (prov.repo or ""):gsub("^local:", ""))
+        end
+        return tail .. ai_note()
+      end,
+      pick_opts = {
+        format = format_mr,
+        preview = preview_mr,
+        on_select = function(pr)
+          local prov = pr._prov
+          R().open({ number = pr.number, repo = prov.repo, host = prov.host, provider = prov.name })
+        end,
+      },
+    })
+    :open()
 end
 
 ---------------------------------------------------------------------------
